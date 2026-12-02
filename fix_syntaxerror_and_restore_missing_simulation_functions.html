@@ -1,0 +1,4427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedFlow — Emergency Room Queue Simulator</title>
+  <style>
+    /* ==========================================================================
+       DESIGN TOKENS & CSS VARIABLES
+       Premium Dark Navy Hospital Command Center Palette
+       ========================================================================== */
+    :root {
+      --bg-base: #060b19;
+      --bg-surface: #0b132b;
+      --bg-card: #111c38;
+      --bg-card-elevated: #162447;
+      --bg-input: #091024;
+      --border-subtle: rgba(148, 163, 184, 0.14);
+      --border-accent: rgba(20, 184, 166, 0.35);
+
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+
+      --accent-teal: #14b8a6;
+      --accent-teal-glow: rgba(20, 184, 166, 0.25);
+      --accent-blue: #3b82f6;
+      --accent-blue-glow: rgba(59, 130, 246, 0.25);
+
+      /* Triage Priority Colors */
+      --prio-critical: #ef4444;
+      --prio-critical-bg: rgba(239, 68, 68, 0.14);
+      --prio-critical-border: rgba(239, 68, 68, 0.45);
+
+      --prio-urgent: #f59e0b;
+      --prio-urgent-bg: rgba(245, 158, 11, 0.14);
+      --prio-urgent-border: rgba(245, 158, 11, 0.45);
+
+      --prio-nonurgent: #10b981;
+      --prio-nonurgent-bg: rgba(16, 185, 129, 0.14);
+      --prio-nonurgent-border: rgba(16, 185, 129, 0.4);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --shadow-card: 0 10px 28px -6px rgba(2, 6, 23, 0.65);
+    }
+
+    /* ==========================================================================
+       RESET & BASE STYLES
+       ========================================================================== */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      min-height: 100vh;
+      background-color: var(--bg-base);
+      background-image:
+        radial-gradient(circle at 12% 0%, rgba(20, 184, 166, 0.08) 0%, transparent 40%),
+        radial-gradient(circle at 88% 8%, rgba(59, 130, 246, 0.09) 0%, transparent 42%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Custom Sleek Scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(6, 11, 25, 0.6);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(20, 184, 166, 0.5);
+    }
+
+    /* ==========================================================================
+       LAYOUT & CONTAINER
+       ========================================================================== */
+    .app-shell {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 16px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* ==========================================================================
+       SURGE MODE ALERT BANNER
+       ========================================================================== */
+    .surge-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 18px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.22), rgba(220, 38, 38, 0.12), rgba(239, 68, 68, 0.22));
+      border: 1px solid rgba(239, 68, 68, 0.6);
+      box-shadow: 0 0 24px rgba(239, 68, 68, 0.22);
+      animation: surgePulse 2s infinite ease-in-out;
+    }
+    .surge-banner.active {
+      display: flex;
+    }
+    .surge-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      letter-spacing: 0.04em;
+      color: #fecaca;
+      text-transform: uppercase;
+    }
+    .surge-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--prio-critical);
+      box-shadow: 0 0 12px var(--prio-critical);
+      animation: blink 1s infinite;
+    }
+
+    @keyframes surgePulse {
+      0%, 100% { border-color: rgba(239, 68, 68, 0.5); }
+      50% { border-color: rgba(239, 68, 68, 0.95); }
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.85); }
+    }
+
+    /* ==========================================================================
+       TOP HEADER BAR
+       ========================================================================== */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 22px;
+      background: rgba(17, 28, 56, 0.86);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-logo {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent-teal), var(--accent-blue));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 22px var(--accent-teal-glow);
+      flex-shrink: 0;
+    }
+
+    .brand-title-group h1 {
+      font-size: 1.32rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-badge {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(20, 184, 166, 0.16);
+      color: var(--accent-teal);
+      border: 1px solid rgba(20, 184, 166, 0.35);
+    }
+
+    .brand-subtitle {
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .sim-clock-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(100, 116, 139, 0.2);
+      color: var(--text-secondary);
+    }
+    .status-indicator.running {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .status-indicator.paused {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .status-indicator.running .status-dot {
+      animation: blink 1.4s infinite;
+    }
+
+    .clock-value {
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .edu-pill {
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      background: rgba(59, 130, 246, 0.1);
+      border: 1px solid rgba(59, 130, 246, 0.25);
+      padding: 7px 12px;
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* ==========================================================================
+       ARCADE HOSPITAL GAME HUD BAR (Stars, Score, Streak, Active Event)
+       ========================================================================== */
+    .game-hud-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      background: linear-gradient(135deg, rgba(17, 28, 56, 0.94), rgba(11, 19, 43, 0.96));
+      border: 1px solid rgba(20, 184, 166, 0.32);
+      border-radius: var(--radius-lg);
+      padding: 12px 18px;
+      box-shadow: 0 8px 24px rgba(2, 6, 23, 0.55);
+    }
+
+    .hud-stat {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 8px;
+      border-right: 1px solid var(--border-subtle);
+    }
+    .hud-stat:last-child {
+      border-right: none;
+    }
+
+    .hud-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 1.15rem;
+      flex-shrink: 0;
+    }
+    .hud-icon.stars { background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; }
+    .hud-icon.score { background: rgba(20, 184, 166, 0.18); border: 1px solid rgba(20, 184, 166, 0.4); color: #2dd4bf; }
+    .hud-icon.streak { background: rgba(168, 85, 247, 0.18); border: 1px solid rgba(168, 85, 247, 0.4); color: #c084fc; }
+    .hud-icon.event { background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.4); color: #60a5fa; }
+
+    .hud-info {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .hud-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+    }
+    .hud-val {
+      font-family: var(--font-mono);
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-stars-display {
+      color: #fbbf24;
+      letter-spacing: 1px;
+    }
+
+    /* Event Announcement Banner */
+    .event-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(90deg, rgba(59, 130, 246, 0.22), rgba(168, 85, 247, 0.18), rgba(20, 184, 166, 0.22));
+      border: 1px solid rgba(96, 165, 250, 0.6);
+      box-shadow: 0 0 20px rgba(59, 130, 246, 0.2);
+      animation: popUpCard 0.25s ease-out;
+    }
+    .event-banner.active {
+      display: flex;
+    }
+
+    /* ==========================================================================
+       INTERACTIVE 2D GAME-LIKE HOSPITAL FLOOR STAGE
+       ========================================================================== */
+    .game-stage-panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 16px 20px 18px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      position: relative;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .stage-hints {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+    }
+
+    .hint-chip {
+      background: rgba(20, 184, 166, 0.1);
+      border: 1px solid rgba(20, 184, 166, 0.25);
+      color: #5eead4;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+
+    .canvas-stage-container {
+      position: relative;
+      width: 100%;
+      height: 430px;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: #071022;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      box-shadow: inset 0 0 36px rgba(2, 6, 23, 0.85);
+      cursor: default;
+    }
+
+    canvas#hospitalFloorCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: manipulation;
+    }
+
+    /* Manual Triage Decision Popup Card inside Stage */
+    .manual-triage-popup {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      width: 315px;
+      max-width: calc(100% - 28px);
+      background: rgba(9, 16, 36, 0.95);
+      backdrop-filter: blur(12px);
+      border: 1.5px solid #f59e0b;
+      border-radius: var(--radius-md);
+      padding: 13px 15px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.82), 0 0 20px rgba(245, 158, 11, 0.22);
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      z-index: 25;
+      animation: popUpCard 0.2s ease-out;
+    }
+    .manual-triage-popup.visible {
+      display: flex;
+    }
+    .triage-pop-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #fbbf24;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .triage-symptom-box {
+      background: rgba(30, 41, 59, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .triage-patient-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .triage-symptom-text {
+      font-size: 0.78rem;
+      color: #5eead4;
+      margin-top: 2px;
+      font-weight: 600;
+    }
+    .triage-choice-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .btn-triage-choice {
+      padding: 7px 6px;
+      border-radius: 7px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-align: center;
+      border: 1px solid transparent;
+    }
+    .btn-triage-choice.crit {
+      background: var(--prio-critical-bg);
+      color: #fca5a5;
+      border-color: var(--prio-critical-border);
+    }
+    .btn-triage-choice.crit:hover { background: rgba(239, 68, 68, 0.34); color: #fff; }
+    .btn-triage-choice.urg {
+      background: var(--prio-urgent-bg);
+      color: #fcd34d;
+      border-color: var(--prio-urgent-border);
+    }
+    .btn-triage-choice.urg:hover { background: rgba(245, 158, 11, 0.34); color: #fff; }
+    .btn-triage-choice.non {
+      background: var(--prio-nonurgent-bg);
+      color: #6ee7b7;
+      border-color: var(--prio-nonurgent-border);
+    }
+    .btn-triage-choice.non:hover { background: rgba(16, 185, 129, 0.34); color: #fff; }
+
+    .triage-timer-track {
+      width: 100%;
+      height: 4px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .triage-timer-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #f59e0b, #ef4444);
+      width: 100%;
+      transition: width 0.1s linear;
+    }
+
+    /* Floating Interactive Inspector Card inside Hospital Stage */
+    .entity-inspector {
+      position: absolute;
+      bottom: 14px;
+      right: 14px;
+      width: 300px;
+      max-width: calc(100% - 28px);
+      background: rgba(11, 19, 43, 0.94);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(20, 184, 166, 0.5);
+      border-radius: var(--radius-md);
+      padding: 13px 15px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.75);
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      z-index: 20;
+      animation: popUpCard 0.2s ease-out;
+    }
+    .entity-inspector.visible {
+      display: flex;
+    }
+    @keyframes popUpCard {
+      from { opacity: 0; transform: translateY(8px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .inspector-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 7px;
+    }
+    .inspector-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .inspector-close {
+      background: rgba(148, 163, 184, 0.15);
+      color: var(--text-secondary);
+      border-radius: 6px;
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      font-size: 0.9rem;
+      font-weight: 700;
+    }
+    .inspector-close:hover {
+      background: rgba(239, 68, 68, 0.25);
+      color: #fca5a5;
+    }
+    .inspector-body {
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .inspector-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .inspector-row span:last-child {
+      color: var(--text-primary);
+      font-weight: 600;
+      font-family: var(--font-mono);
+      text-align: right;
+    }
+    .inspector-actions {
+      display: flex;
+      gap: 7px;
+      margin-top: 2px;
+    }
+    .btn-game-action {
+      flex: 1;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, rgba(20, 184, 166, 0.25), rgba(59, 130, 246, 0.25));
+      border: 1px solid rgba(20, 184, 166, 0.5);
+      color: #5eead4;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .btn-game-action:hover:not(:disabled) {
+      background: linear-gradient(135deg, rgba(20, 184, 166, 0.4), rgba(59, 130, 246, 0.4));
+      color: #fff;
+    }
+    .btn-game-action:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* ==========================================================================
+       CONTROL DECK (Simulation Controls, Power-Ups, Sliders & Triage Mode)
+       ========================================================================== */
+    .control-deck {
+      display: grid;
+      grid-template-columns: 1.15fr 1.15fr 1.1fr 1.15fr;
+      gap: 14px;
+    }
+
+    .powerup-btn {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      background: linear-gradient(135deg, rgba(22, 36, 71, 0.95), rgba(15, 23, 42, 0.95));
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      text-align: left;
+    }
+    .powerup-btn:hover:not(:disabled) {
+      border-color: var(--accent-teal);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 14px rgba(20, 184, 166, 0.25);
+    }
+    .powerup-btn.active-buff {
+      border-color: #fbbf24;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(20, 184, 166, 0.2));
+      box-shadow: 0 0 16px rgba(245, 158, 11, 0.3);
+    }
+    .powerup-btn:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+    .powerup-cd-badge {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #5eead4;
+      z-index: 2;
+    }
+
+    .mode-switch-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--bg-input);
+      padding: 4px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+    }
+    .mode-pill-btn {
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--text-secondary);
+      background: transparent;
+    }
+    .mode-pill-btn.active {
+      background: linear-gradient(135deg, #0d9488, #0284c7);
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(13, 148, 136, 0.35);
+    }
+
+    /* Patient Patience Meter inside Waiting Cards */
+    .patience-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 3px;
+    }
+    .patience-label {
+      font-family: var(--font-mono);
+      font-size: 0.67rem;
+      color: var(--text-muted);
+    }
+    .patience-track {
+      width: 68px;
+      height: 5px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .patience-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.2s linear, background-color 0.2s ease;
+    }
+
+    .control-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .control-card-label {
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      font-family: var(--font-sans);
+      cursor: pointer;
+      border: none;
+      outline: none;
+      transition: all 0.18s ease;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      background: var(--bg-card-elevated);
+      border: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+    .btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      border-color: rgba(148, 163, 184, 0.4);
+      background: #1d2f5c;
+    }
+    .btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0d9488, #0284c7);
+      border-color: rgba(20, 184, 166, 0.5);
+      box-shadow: 0 4px 14px rgba(13, 148, 136, 0.3);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #14b8a6, #0ea5e9);
+      box-shadow: 0 6px 18px rgba(20, 184, 166, 0.42);
+    }
+
+    .btn-warning {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+    .btn-warning:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.26);
+    }
+
+    .btn-danger-outline {
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .btn-danger-outline:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.22);
+    }
+
+    .btn-surge {
+      background: rgba(239, 68, 68, 0.14);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.4);
+    }
+    .btn-surge.active {
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      color: #fff;
+      border-color: #f87171;
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
+    }
+
+    /* Priority Quick-Add Buttons */
+    .btn-prio-critical {
+      background: var(--prio-critical-bg);
+      color: #fca5a5;
+      border: 1px solid var(--prio-critical-border);
+      padding: 7px 11px;
+      font-size: 0.78rem;
+    }
+    .btn-prio-critical:hover {
+      background: rgba(239, 68, 68, 0.26);
+    }
+    .btn-prio-urgent {
+      background: var(--prio-urgent-bg);
+      color: #fcd34d;
+      border: 1px solid var(--prio-urgent-border);
+      padding: 7px 11px;
+      font-size: 0.78rem;
+    }
+    .btn-prio-urgent:hover {
+      background: rgba(245, 158, 11, 0.26);
+    }
+    .btn-prio-nonurgent {
+      background: var(--prio-nonurgent-bg);
+      color: #6ee7b7;
+      border: 1px solid var(--prio-nonurgent-border);
+      padding: 7px 11px;
+      font-size: 0.78rem;
+    }
+    .btn-prio-nonurgent:hover {
+      background: rgba(16, 185, 129, 0.26);
+    }
+
+    /* Sliders */
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .slider-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+    }
+    .slider-header span:first-child {
+      color: var(--text-secondary);
+    }
+    .slider-val {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--accent-teal);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 6px;
+      background: var(--bg-input);
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--accent-teal);
+      box-shadow: 0 0 10px var(--accent-teal-glow);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.18);
+    }
+
+    /* ==========================================================================
+       KPI TELEMETRY METRICS STRIP
+       ========================================================================== */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 15px 18px;
+      box-shadow: var(--shadow-card);
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .kpi-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(20, 184, 166, 0.3);
+    }
+    .kpi-card::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--accent-teal), var(--accent-blue));
+      opacity: 0.65;
+    }
+    .kpi-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: var(--text-primary);
+      margin: 6px 0 4px;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mini-pill {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 700;
+    }
+    .mini-crit { background: var(--prio-critical-bg); color: #fca5a5; }
+    .mini-urg { background: var(--prio-urgent-bg); color: #fcd34d; }
+    .mini-non { background: var(--prio-nonurgent-bg); color: #6ee7b7; }
+
+    /* ==========================================================================
+       MAIN OPERATIONS WORKSPACE (Doctors Bay + Priority Triage Queue)
+       ========================================================================== */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .panel-badge {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+    }
+
+    /* Doctor Treatment Bays Grid */
+    .doctors-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+
+    .doctor-card {
+      background: var(--bg-card-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: all 0.25s ease;
+      position: relative;
+    }
+    .doctor-card.busy {
+      border-color: rgba(20, 184, 166, 0.45);
+      box-shadow: inset 0 0 24px rgba(20, 184, 166, 0.05);
+    }
+    .doctor-card.busy-critical {
+      border-color: rgba(239, 68, 68, 0.55);
+      box-shadow: inset 0 0 24px rgba(239, 68, 68, 0.07);
+    }
+
+    .doc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .doc-profile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .doc-avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(20, 184, 166, 0.25));
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      color: #e2e8f0;
+      flex-shrink: 0;
+    }
+
+    .doc-info h3 {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .doc-info p {
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+    }
+
+    .bay-status {
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .bay-status.idle {
+      background: rgba(16, 185, 129, 0.14);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .bay-status.treating {
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.38);
+    }
+
+    .doc-patient-slot {
+      background: var(--bg-input);
+      border: 1px dashed rgba(148, 163, 184, 0.2);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      min-height: 112px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .doc-patient-slot.occupied {
+      border-style: solid;
+      border-color: rgba(148, 163, 184, 0.16);
+      justify-content: space-between;
+      gap: 9px;
+    }
+
+    .idle-placeholder {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.8rem;
+    }
+
+    .slot-patient-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .patient-id-tag {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--accent-teal);
+    }
+
+    .slot-patient-name {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .slot-condition {
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+    }
+
+    .progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--text-secondary);
+    }
+    .progress-track {
+      width: 100%;
+      height: 7px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent-teal), var(--accent-blue));
+      transition: width 0.2s linear;
+    }
+    .progress-fill.critical {
+      background: linear-gradient(90deg, #ef4444, #f97316);
+    }
+    .progress-fill.urgent {
+      background: linear-gradient(90deg, #f59e0b, #eab308);
+    }
+
+    /* ==========================================================================
+       PRIORITY QUEUE LIST (Waiting Room)
+       ========================================================================== */
+    .queue-legend {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 445px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .queue-empty {
+      padding: 48px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      border: 1px dashed var(--border-subtle);
+      border-radius: var(--radius-md);
+      font-size: 0.86rem;
+    }
+
+    .patient-card {
+      background: var(--bg-card-elevated);
+      border: 1px solid var(--border-subtle);
+      border-left-width: 4px;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 12px;
+      animation: slideIn 0.28s ease-out;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .patient-card:hover {
+      background: #1b2c56;
+    }
+    .patient-card.critical {
+      border-left-color: var(--prio-critical);
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.1), var(--bg-card-elevated) 45%);
+    }
+    .patient-card.urgent {
+      border-left-color: var(--prio-urgent);
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.08), var(--bg-card-elevated) 45%);
+    }
+    .patient-card.non-urgent {
+      border-left-color: var(--prio-nonurgent);
+    }
+
+    @keyframes slideIn {
+      from {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.99);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .queue-rank {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+    .patient-card:first-child .queue-rank {
+      border-color: var(--accent-teal);
+      color: var(--accent-teal);
+      box-shadow: 0 0 12px var(--accent-teal-glow);
+    }
+
+    .patient-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .patient-top-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .patient-name {
+      font-weight: 700;
+      font-size: 0.9rem;
+      color: var(--text-primary);
+    }
+
+    .fifo-seq {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      background: rgba(15, 23, 42, 0.7);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .patient-condition {
+      font-size: 0.79rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .patient-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+    }
+
+    .prio-badge {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .prio-badge.critical {
+      background: var(--prio-critical-bg);
+      color: #fca5a5;
+      border: 1px solid var(--prio-critical-border);
+    }
+    .prio-badge.urgent {
+      background: var(--prio-urgent-bg);
+      color: #fcd34d;
+      border: 1px solid var(--prio-urgent-border);
+    }
+    .prio-badge.non-urgent {
+      background: var(--prio-nonurgent-bg);
+      color: #6ee7b7;
+      border: 1px solid var(--prio-nonurgent-border);
+    }
+
+    .wait-timer {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+    }
+
+    /* ==========================================================================
+       ANALYTICS CHART & LIVE ACTIVITY LOG SECTION
+       ========================================================================== */
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 18px;
+    }
+
+    .chart-wrapper {
+      position: relative;
+      width: 100%;
+      height: 250px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 10px;
+    }
+
+    canvas#queueChart {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 5px;
+    }
+
+    .activity-log {
+      height: 250px;
+      overflow-y: auto;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 0.8rem;
+    }
+
+    .log-entry {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(17, 28, 56, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.08);
+      line-height: 1.4;
+    }
+
+    .log-time {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .log-tag {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .log-tag.arrival { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+    .log-tag.dispatch { background: rgba(20, 184, 166, 0.2); color: #5eead4; }
+    .log-tag.discharge { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+    .log-tag.surge { background: rgba(239, 68, 68, 0.25); color: #fca5a5; }
+    .log-tag.system { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+
+    .log-msg {
+      color: var(--text-secondary);
+    }
+    .log-msg strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    /* ==========================================================================
+       EDUCATIONAL ALGORITHM EXPLANATION SECTION (Software Engineering Focus)
+       ========================================================================== */
+    .algo-section {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 20px 24px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .algo-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 1fr;
+      gap: 16px;
+    }
+
+    .algo-box {
+      background: var(--bg-card-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .algo-box h3 {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--accent-teal);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .algo-box p, .algo-box li {
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    .algo-box ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .code-snippet {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: #cbd5e1;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+    .code-kw { color: #38bdf8; }
+    .code-fn { color: #2dd4bf; }
+    .code-cm { color: #64748b; }
+    .code-num { color: #fbbf24; }
+
+    /* ==========================================================================
+       FOOTER
+       ========================================================================== */
+    .footer {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      padding-top: 6px;
+    }
+
+    /* ==========================================================================
+       CUSTOM PATIENT MODAL (For Classroom Demos)
+       ========================================================================== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 16px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-accent);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-header h2 {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .form-field label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .form-field input, .form-field select {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.85rem;
+    }
+    .form-field input:focus, .form-field select:focus {
+      outline: none;
+      border-color: var(--accent-teal);
+    }
+
+    /* ==========================================================================
+       RESPONSIVE BREAKPOINTS
+       ========================================================================== */
+    @media (max-width: 1200px) {
+      .control-deck {
+        grid-template-columns: 1fr 1fr;
+      }
+      .game-hud-bar {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .kpi-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .workspace-grid, .analytics-grid {
+        grid-template-columns: 1fr;
+      }
+      .algo-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .control-deck, .game-hud-bar {
+        grid-template-columns: 1fr;
+      }
+      .hud-stat {
+        border-right: none;
+        border-bottom: 1px solid var(--border-subtle);
+        padding-bottom: 8px;
+      }
+      .hud-stat:last-child {
+        border-bottom: none;
+      }
+      .kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .doctors-grid {
+        grid-template-columns: 1fr;
+      }
+      .topbar {
+        padding: 14px 16px;
+      }
+      .canvas-stage-container {
+        height: 350px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SURGE PROTOCOL BANNER -->
+    <div id="surgeBanner" class="surge-banner" role="alert">
+      <div class="surge-banner-left">
+        <span class="surge-dot"></span>
+        <span>Emergency Surge Mode Active — High-Acuity Mass Arrival Protocol Engaged</span>
+      </div>
+      <span style="font-size: 0.78rem; color: #fecaca;">Arrival rate boosted 2.8x &bull; Elevated Critical/Urgent triage weight</span>
+    </div>
+
+    <!-- RANDOM HOSPITAL EVENT ANNOUNCEMENT BANNER -->
+    <div id="eventBanner" class="event-banner" role="status">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span id="eventBannerIcon" style="font-size:1.2rem;">&#128680;</span>
+        <div>
+          <div id="eventBannerTitle" style="font-size:0.84rem; font-weight:800; color:#e0f2fe; text-transform:uppercase; letter-spacing:0.04em;">Hospital Event Active</div>
+          <div id="eventBannerDesc" style="font-size:0.76rem; color:#bae6fd;">Event description</div>
+        </div>
+      </div>
+      <span id="eventBannerTimer" class="panel-badge">15s</span>
+    </div>
+
+    <!-- HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+        </div>
+        <div class="brand-title-group">
+          <h1>
+            MedFlow
+            <span class="brand-badge">ER Triage &amp; Queue Engine</span>
+          </h1>
+          <p class="brand-subtitle">Priority Queuing with FIFO Tie-Breaking &bull; Real-Time Hospital Dispatch Simulation</p>
+        </div>
+      </div>
+
+      <div class="header-meta">
+        <div class="edu-pill" title="Educational Simulation Disclaimer">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+          <span>Educational Simulation &mdash; Not for Clinical Use</span>
+        </div>
+
+        <button id="btnAudioToggle" class="btn" style="padding: 7px 12px; font-size: 0.78rem;" title="Toggle Synthesized Hospital & Game Sound Effects">
+          <svg id="iconAudioOn" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg id="iconAudioOff" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span id="audioToggleText">SFX: ON</span>
+        </button>
+
+        <div class="sim-clock-box">
+          <div id="simStatusBadge" class="status-indicator paused">
+            <span class="status-dot"></span>
+            <span id="simStatusText">Ready</span>
+          </div>
+          <span id="simClock" class="clock-value">00:00</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ARCADE HOSPITAL GAME HUD BAR (Stars, Score, Streak, Events) -->
+    <section class="game-hud-bar" aria-label="Hospital Simulation Game Score and Reputation">
+      <div class="hud-stat">
+        <div class="hud-icon stars">&#9733;</div>
+        <div class="hud-info">
+          <span class="hud-label">Hospital Reputation</span>
+          <span class="hud-val"><span id="hudStarsVisual" class="hud-stars-display">&#9733;&#9733;&#9733;&#9733;&#9734;</span> <span id="hudRatingNum">4.2</span></span>
+        </div>
+      </div>
+
+      <div class="hud-stat">
+        <div class="hud-icon score">&#127942;</div>
+        <div class="hud-info">
+          <span class="hud-label">Care Quality Score</span>
+          <span id="hudScore" class="hud-val">0 PTS</span>
+        </div>
+      </div>
+
+      <div class="hud-stat">
+        <div class="hud-icon streak">&#9889;</div>
+        <div class="hud-info">
+          <span class="hud-label">Fast Care Streak</span>
+          <span id="hudStreak" class="hud-val">0x (1.0x Bonus)</span>
+        </div>
+      </div>
+
+      <div class="hud-stat">
+        <div class="hud-icon event">&#128226;</div>
+        <div class="hud-info">
+          <span class="hud-label">ER Shift Status</span>
+          <span id="hudEventStatus" class="hud-val" style="font-size:0.9rem; color:#5eead4;">Standard Operations</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE GAME-LIKE HOSPITAL FLOOR STAGE -->
+    <section class="game-stage-panel" aria-label="Interactive Hospital Emergency Floor">
+      <div class="stage-toolbar">
+        <div class="panel-title">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+          <span>Live Emergency Department Floor &amp; Character Simulation</span>
+          <span class="brand-badge">Interactive 2D Stage</span>
+        </div>
+        <div class="stage-hints">
+          <span class="hint-chip">Click Doctors, Patients, or Triage Nurse!</span>
+          <span>Watch speech bubbles, patience meters &amp; Priority + FIFO movement</span>
+        </div>
+      </div>
+
+      <div class="canvas-stage-container" id="stageContainer">
+        <canvas id="hospitalFloorCanvas"></canvas>
+
+        <!-- Manual Triage Decision Popup Card (Active in Manual Triage Mode) -->
+        <div id="manualTriagePopup" class="manual-triage-popup" role="dialog" aria-label="Manual Triage Assignment">
+          <div class="triage-pop-header">
+            <span>&#129658; Triage Desk Decision</span>
+            <span id="triageCountdownLabel" style="font-family:var(--font-mono); color:#fca5a5;">6.0s</span>
+          </div>
+          <div class="triage-symptom-box">
+            <div id="triagePatientName" class="triage-patient-title">PT-1001 &bull; Alex Rivera</div>
+            <div id="triagePatientSymptom" class="triage-symptom-text">Chief Complaint: Chest Pain</div>
+          </div>
+          <div class="triage-choice-row">
+            <button id="btnTriageCrit" class="btn-triage-choice crit" title="Shortcut: Key 1">[1] Critical</button>
+            <button id="btnTriageUrg" class="btn-triage-choice urg" title="Shortcut: Key 2">[2] Urgent</button>
+            <button id="btnTriageNon" class="btn-triage-choice non" title="Shortcut: Key 3">[3] Non-Urg</button>
+          </div>
+          <div class="triage-timer-track">
+            <div id="triageTimerFill" class="triage-timer-fill"></div>
+          </div>
+        </div>
+
+        <!-- Interactive Entity Inspector Popup -->
+        <div id="entityInspector" class="entity-inspector" role="region" aria-label="Character Inspector">
+          <div class="inspector-top">
+            <div id="inspectorTitle" class="inspector-title">Character Inspector</div>
+            <button id="btnCloseInspector" class="inspector-close" title="Close Inspector">&times;</button>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+          <div id="inspectorActions" class="inspector-actions"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIMULATION CONTROLS -->
+    <section class="control-deck" aria-label="Simulation Controls">
+      <!-- Playback, Surge & Triage Mode Controls -->
+      <div class="control-card">
+        <div class="control-card-label">
+          <span>Simulation &amp; Triage Mode</span>
+          <span id="tickRateLabel" style="font-family: var(--font-mono); color: var(--text-muted);">100ms</span>
+        </div>
+        <div class="btn-row">
+          <button id="btnStart" class="btn btn-primary" title="Start or Resume Simulation">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span id="btnStartText">Start Simulation</span>
+          </button>
+          <button id="btnPause" class="btn btn-warning" disabled title="Pause Simulation">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            Pause
+          </button>
+          <button id="btnReset" class="btn btn-danger-outline" title="Reset All Simulation Data">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            Reset
+          </button>
+          <button id="btnSurge" class="btn btn-surge" title="Toggle Mass Casualty Emergency Surge Mode">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span id="btnSurgeText">Surge: OFF</span>
+          </button>
+        </div>
+        <div class="mode-switch-group" role="group" aria-label="Triage Assignment Mode">
+          <button id="btnModeAuto" class="mode-pill-btn active" title="Nurse Clara automatically classifies incoming patients">Triage: Auto (AI)</button>
+          <button id="btnModeManual" class="mode-pill-btn" title="Classify patients yourself at Triage Desk for +100 Bonus Points!">Triage: Manual Game</button>
+        </div>
+      </div>
+
+      <!-- Command Power-Ups & Random Events -->
+      <div class="control-card">
+        <div class="control-card-label">
+          <span>ER Command Power-Ups</span>
+          <button id="btnTriggerEvent" class="btn" style="padding:2px 8px; font-size:0.68rem;" title="Trigger a Random Hospital Event Now">&#9889; Event</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <button id="btnPowerEspresso" class="powerup-btn" title="Boost all doctors' treatment speed by 2x for 8 seconds">
+            <span>&#9749; Espresso Rush (2x Speed)</span>
+            <span id="cdEspresso" class="powerup-cd-badge">READY</span>
+          </button>
+          <button id="btnPowerResident" class="powerup-btn" title="Call a 5th Rapid Care Resident doctor onto the floor for 15 seconds">
+            <span>&#129658; Extra Resident (+1 Bay)</span>
+            <span id="cdResident" class="powerup-cd-badge">READY</span>
+          </button>
+          <button id="btnPowerDivert" class="powerup-btn" title="Temporarily divert non-critical ambulance arrivals for 10 seconds">
+            <span>&#128657; Divert Non-Crit Traffic</span>
+            <span id="cdDivert" class="powerup-cd-badge">READY</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Frequency & Speed Sliders -->
+      <div class="control-card">
+        <div class="control-card-label">
+          <span>Throughput &amp; Clock</span>
+          <button id="btnToggleRandomEvents" class="btn" style="padding:2px 8px; font-size:0.68rem;" title="Toggle automatic random hospital events">Events: ON</button>
+        </div>
+        <div class="slider-group">
+          <div class="slider-item">
+            <div class="slider-header">
+              <span>Arrival Frequency</span>
+              <span id="arrivalFreqVal" class="slider-val">Normal (~6s)</span>
+            </div>
+            <input id="arrivalSlider" type="range" min="1" max="5" step="1" value="3" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-header">
+              <span>Simulation Speed</span>
+              <span id="simSpeedVal" class="slider-val">1.0x</span>
+            </div>
+            <input id="speedSlider" type="range" min="1" max="5" step="1" value="2" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual Patient Injection (Ideal for Live Classroom Demos) -->
+      <div class="control-card">
+        <div class="control-card-label">
+          <span>Manual Triage Injection</span>
+          <span style="font-size: 0.69rem; color: var(--accent-teal);">Test Preemption</span>
+        </div>
+        <div class="btn-row">
+          <button id="btnAddRandom" class="btn" style="flex:1;" title="Add a randomly generated patient">
+            + Random
+          </button>
+          <button id="btnCustomModal" class="btn" style="flex:1;" title="Configure custom patient details">
+            Custom...
+          </button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-prio-critical" style="flex:1;" onclick="window.medflow.injectPatient(1)">+ Critical</button>
+          <button class="btn btn-prio-urgent" style="flex:1;" onclick="window.medflow.injectPatient(2)">+ Urgent</button>
+          <button class="btn btn-prio-nonurgent" style="flex:1;" onclick="window.medflow.injectPatient(3)">+ Non-Urg</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE TELEMETRY KPI CARDS -->
+    <section class="kpi-grid" aria-label="Hospital Key Performance Indicators">
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Waiting in Queue</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </div>
+        <div id="kpiWaiting" class="kpi-value">0</div>
+        <div class="kpi-sub">
+          <span id="kpiCritCount" class="mini-pill mini-crit">0 Crit</span>
+          <span id="kpiUrgCount" class="mini-pill mini-urg">0 Urg</span>
+          <span id="kpiNonCount" class="mini-pill mini-non">0 Non</span>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>In Treatment</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        </div>
+        <div id="kpiTreating" class="kpi-value">0 / 4</div>
+        <div id="kpiTreatingSub" class="kpi-sub">4 physician bays available</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Discharged Patients</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        </div>
+        <div id="kpiDischarged" class="kpi-value">0</div>
+        <div id="kpiDischargedSub" class="kpi-sub">Completed treatment cycles</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Avg. Waiting Time</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </div>
+        <div id="kpiAvgWait" class="kpi-value">0.0s</div>
+        <div id="kpiAvgWaitSub" class="kpi-sub">Across queued &amp; treated</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Doctor Utilization</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </div>
+        <div id="kpiUtilization" class="kpi-value">0%</div>
+        <div id="kpiUtilSub" class="kpi-sub">Active clinical bay capacity</div>
+      </div>
+    </section>
+
+    <!-- MAIN WORKSPACE: 4 DOCTOR BAYS & PRIORITY TRIAGE QUEUE -->
+    <main class="workspace-grid">
+      <!-- Left: 4 Physician Treatment Stations -->
+      <section class="panel" aria-label="Emergency Treatment Stations">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2.2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+            <span>Emergency Treatment Stations (4 Doctors)</span>
+          </div>
+          <span id="bayCapacityBadge" class="panel-badge">0 / 4 Active</span>
+        </div>
+
+        <div id="doctorsGrid" class="doctors-grid">
+          <!-- Rendered dynamically by JS -->
+        </div>
+      </section>
+
+      <!-- Right: Live Priority + FIFO Triage Queue -->
+      <section class="panel" aria-label="Priority Triage Waiting Queue">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>Triage Priority Queue (Ordered Next-Out)</span>
+          </div>
+          <div class="queue-legend">
+            <span><strong>Order:</strong> Priority &uarr; then Arrival # &uarr;</span>
+          </div>
+        </div>
+
+        <div id="queueList" class="queue-list">
+          <!-- Rendered dynamically by JS -->
+        </div>
+      </section>
+    </main>
+
+    <!-- ANALYTICS CHART & REAL-TIME EVENT LOG -->
+    <section class="analytics-grid" aria-label="Queue Analytics and Event Log">
+      <!-- Queue Length Over Time Chart -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2.2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Queue Length Over Time</span>
+          </div>
+          <div class="chart-legend">
+            <span><i class="legend-dot" style="background:#38bdf8;"></i>Total Queue</span>
+            <span><i class="legend-dot" style="background:#ef4444;"></i>Critical</span>
+            <span><i class="legend-dot" style="background:#f59e0b;"></i>Urgent</span>
+            <span><i class="legend-dot" style="background:#10b981;"></i>Non-Urgent</span>
+          </div>
+        </div>
+        <div class="chart-wrapper">
+          <canvas id="queueChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Live System Activity Log -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2.2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Live Dispatch &amp; Queue Audit Log</span>
+          </div>
+          <span id="logCountBadge" class="panel-badge">0 Events</span>
+        </div>
+        <div id="activityLog" class="activity-log">
+          <!-- Rendered dynamically by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- SOFTWARE ENGINEERING ALGORITHM EXPLANATION -->
+    <section class="algo-section" aria-label="Queuing Algorithm Architecture">
+      <div class="panel-header" style="border-bottom: none; padding-bottom: 0;">
+        <div class="panel-title">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#14b8a6" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Software Engineering Architecture: Priority Queue + FIFO Tie-Breaking</span>
+        </div>
+        <span class="brand-badge">CS / Data Structures Reference</span>
+      </div>
+
+      <div class="algo-grid">
+        <div class="algo-box">
+          <h3>1. Composite Comparator Logic</h3>
+          <p>
+            Unlike a pure FIFO queue (where severe trauma waits behind minor sprains) or an unstable priority queue (which can reorder equal-acuity arrivals), MedFlow enforces a <strong>strict weak ordering</strong> using a two-key comparator:
+          </p>
+          <pre class="code-snippet"><span class="code-kw">function</span> <span class="code-fn">comparePatients</span>(a, b) {
+  <span class="code-cm">// Primary Key: Clinical Severity (1=Crit, 2=Urg, 3=Non)</span>
+  <span class="code-kw">if</span> (a.priority !== b.priority) {
+    <span class="code-kw">return</span> a.priority - b.priority;
+  }
+  <span class="code-cm">// Secondary Key (Tie-Breaker): Strict FIFO Sequence</span>
+  <span class="code-kw">return</span> a.arrivalSeq - b.arrivalSeq;
+}</pre>
+        </div>
+
+        <div class="algo-box">
+          <h3>2. Complexity &amp; Data Structure Trade-offs</h3>
+          <ul>
+            <li><strong>Binary Min-Heap + Sequence Counter:</strong> Achieves <code>O(log n)</code> insertion (<code>enqueue</code>) and <code>O(log n)</code> extraction (<code>dequeue</code>) while preserving FIFO stability via monotonically increasing <code>arrivalSeq</code>.</li>
+            <li><strong>Sorted Array / Linked List:</strong> Provides <code>O(1)</code> peek/dequeue of the highest-priority patient and <code>O(n)</code> insertion, enabling instant full-queue rendering for UI inspection.</li>
+            <li><strong>Event-Driven Dispatch:</strong> Whenever a doctor finishes treatment or a new patient arrives, idle physician bays immediately poll <code>dequeue()</code>.</li>
+          </ul>
+        </div>
+
+        <div class="algo-box">
+          <h3>3. Classroom Demo &amp; Edge Cases</h3>
+          <ul>
+            <li><strong>Priority Preemption:</strong> Click <em>+ Non-Urgent</em> twice, then click <em>+ Critical</em>. Observe the Critical patient jump to Position <strong>#1</strong> while the two Non-Urgent patients retain their relative FIFO arrival sequence.</li>
+            <li><strong>Starvation Analysis:</strong> Under sustained <em>Surge Mode</em>, continuous Critical/Urgent arrivals can delay Non-Urgent cases—illustrating why real-world schedulers sometimes implement priority aging.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      MedFlow — Emergency Room Queue Simulator &bull; Built for Software Engineering &amp; Data Structures Education &bull; Standalone Client-Side Simulation
+    </footer>
+  </div>
+
+  <!-- CUSTOM PATIENT ENTRY MODAL -->
+  <div id="customModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modalTitle">Add Custom Simulated Patient</h2>
+        <button id="btnCloseModal" class="btn" style="padding: 4px 10px;">&times;</button>
+      </div>
+      <div class="form-field">
+        <label for="customName">Patient Full Name</label>
+        <input id="customName" type="text" placeholder="e.g., Jordan Taylor" maxlength="40" />
+      </div>
+      <div class="form-field">
+        <label for="customPriority">Triage Priority Level</label>
+        <select id="customPriority">
+          <option value="1">1 — Critical (Immediate Life-Threatening)</option>
+          <option value="2" selected>2 — Urgent (Serious / Acute Care)</option>
+          <option value="3">3 — Non-Urgent (Minor / Stable)</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="customCondition">Simulated Chief Complaint</label>
+        <input id="customCondition" type="text" placeholder="e.g., Acute Chest Pain / High Fever" maxlength="55" />
+      </div>
+      <div class="btn-row" style="justify-content: flex-end; margin-top: 6px;">
+        <button id="btnCancelModal" class="btn">Cancel</button>
+        <button id="btnSubmitCustom" class="btn btn-primary">Enqueue Patient</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       APPLICATION JAVASCRIPT ENGINE
+       Self-Contained Priority Queue + FIFO Scheduler, Simulation Loop & Canvas Chart
+       ========================================================================== -->
+  <script>
+    (function () {
+      "use strict";
+
+      /* ------------------------------------------------------------------------
+         1. CLINICAL SIMULATION DATA POOLS (Realistic Educational Scenarios)
+         ------------------------------------------------------------------------ */
+      const DOCTORS_CONFIG = [
+        { id: "DOC-1", bay: "Bay 01", name: "Dr. Elena Rostova", specialty: "Trauma & Critical Care", initials: "ER" },
+        { id: "DOC-2", bay: "Bay 02", name: "Dr. Marcus Vance", specialty: "Emergency Medicine", initials: "MV" },
+        { id: "DOC-3", bay: "Bay 03", name: "Dr. Priya Patel", specialty: "Acute Internal Care", initials: "PP" },
+        { id: "DOC-4", bay: "Bay 04", name: "Dr. David Kim", specialty: "Rapid Triage & Ortho", initials: "DK" }
+      ];
+
+      const FIRST_NAMES = [
+        "Liam", "Olivia", "Noah", "Emma", "Ethan", "Ava", "Lucas", "Sophia",
+        "Mason", "Isabella", "Logan", "Mia", "James", "Charlotte", "Benjamin",
+        "Amelia", "Elijah", "Harper", "Daniel", "Evelyn", "Mateo", "Abigail",
+        "Henry", "Camila", "Sebastian", "Aria", "Jack", "Scarlett", "Owen", "Nora"
+      ];
+
+      const LAST_NAMES = [
+        "Chen", "Rodriguez", "Smith", "Patel", "Johnson", "Kim", "Williams",
+        "Garcia", "Brown", "Martinez", "Davis", "Lopez", "Wilson", "Anderson",
+        "Thomas", "Taylor", "Moore", "Jackson", "Lee", "Perez", "Thompson",
+        "White", "Harris", "Sanchez", "Clark", "Ramirez", "Lewis", "Walker"
+      ];
+
+      const CONDITIONS_BY_PRIORITY = {
+        1: [
+          { label: "Acute Myocardial Infarction (STEMI)", minDur: 16, maxDur: 24 },
+          { label: "Severe Respiratory Distress / Hypoxia", minDur: 15, maxDur: 22 },
+          { label: "Suspected Ischemic Stroke (Code Neuro)", minDur: 16, maxDur: 24 },
+          { label: "Anaphylactic Shock w/ Airway Edema", minDur: 13, maxDur: 19 },
+          { label: "Major Multi-System Trauma", minDur: 18, maxDur: 25 }
+        ],
+        2: [
+          { label: "Displaced Radius Fracture", minDur: 11, maxDur: 16 },
+          { label: "Acute Appendicitis / RLQ Pain", minDur: 12, maxDur: 17 },
+          { label: "High Fever & Suspected Sepsis Workup", minDur: 11, maxDur: 16 },
+          { label: "Deep Laceration Requiring Sutures", minDur: 10, maxDur: 14 },
+          { label: "Renal Colic / Acute Kidney Stone", minDur: 11, maxDur: 15 }
+        ],
+        3: [
+          { label: "Mild Ankle Sprain (Grade I)", minDur: 7, maxDur: 11 },
+          { label: "Uncomplicated Viral Pharyngitis", minDur: 6, maxDur: 9 },
+          { label: "Minor Superficial Abrasion", minDur: 6, maxDur: 9 },
+          { label: "Mild Seasonal Allergic Dermatitis", minDur: 6, maxDur: 10 },
+          { label: "Routine Prescription Refill Evaluation", minDur: 6, maxDur: 8 }
+        ]
+      };
+
+      const PRIORITY_META = {
+        1: { key: "critical", label: "Critical", short: "CRIT" },
+        2: { key: "urgent", label: "Urgent", short: "URG" },
+        3: { key: "non-urgent", label: "Non-Urgent", short: "NON-URG" }
+      };
+
+      const ARRIVAL_LEVELS = {
+        1: { label: "Very Slow (~12s)", interval: 12.0 },
+        2: { label: "Slow (~8.5s)", interval: 8.5 },
+        3: { label: "Normal (~6s)", interval: 6.0 },
+        4: { label: "Busy (~4s)", interval: 4.0 },
+        5: { label: "High Volume (~2.5s)", interval: 2.5 }
+      };
+
+      const SPEED_LEVELS = {
+        1: 0.5,
+        2: 1.0,
+        3: 2.0,
+        4: 3.0,
+        5: 5.0
+      };
+
+      const HOSPITAL_EVENTS = [
+        {
+          id: "pileup",
+          icon: "🚨",
+          title: "Highway Multi-Car Pileup!",
+          desc: "3 trauma arrivals incoming! Critical & Urgent bays on high alert.",
+          duration: 12,
+          onStart() {
+            state.ambulanceFlash = 1.0;
+            enqueueAndDispatch(generatePatientData(1));
+            enqueueAndDispatch(generatePatientData(2));
+            enqueueAndDispatch(generatePatientData(2));
+          }
+        },
+        {
+          id: "flu",
+          icon: "🤧",
+          title: "Seasonal Flu Wave",
+          desc: "Sudden clinic spillover — 3 walk-in urgent/non-urgent patients arrived.",
+          duration: 12,
+          onStart() {
+            enqueueAndDispatch(generatePatientData(3));
+            enqueueAndDispatch(generatePatientData(3));
+            enqueueAndDispatch(generatePatientData(2));
+          }
+        },
+        {
+          id: "surgeon",
+          icon: "⚡",
+          title: "Visiting Chief Surgeon!",
+          desc: "All clinical treatments run +50% faster for the next 14 seconds!",
+          duration: 14,
+          onStart() {
+            spawnFloatingText(0.72, 0.45, "CHIEF SURGEON +50% SPEED!", "#38bdf8");
+          }
+        },
+        {
+          id: "vip",
+          icon: "⭐",
+          title: "Accreditation Inspection",
+          desc: "Double Care Quality Score & Reputation gains for 15 seconds!",
+          duration: 15,
+          onStart() {
+            spawnFloatingText(0.50, 0.20, "2X SCORE & STARS ACTIVE!", "#fbbf24");
+          }
+        }
+      ];
+
+      /* ------------------------------------------------------------------------
+         2. PRIORITY QUEUE WITH STRICT FIFO TIE-BREAKING DATA STRUCTURE
+         ------------------------------------------------------------------------ */
+      class PriorityFIFOQueue {
+        constructor() {
+          this.items = [];
+        }
+
+        /**
+         * Comparator enforcing:
+         * 1) Higher clinical urgency first (priority 1 < priority 2 < priority 3)
+         * 2) Strict FIFO order for equal priority (lower arrivalSeq first)
+         */
+        static compare(a, b) {
+          if (a.priority !== b.priority) {
+            return a.priority - b.priority;
+          }
+          return a.arrivalSeq - b.arrivalSeq;
+        }
+
+        enqueue(patient) {
+          // Binary search insertion index to maintain sorted order in O(log n) comparisons
+          let low = 0;
+          let high = this.items.length;
+          while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (PriorityFIFOQueue.compare(this.items[mid], patient) <= 0) {
+              low = mid + 1;
+            } else {
+              high = mid;
+            }
+          }
+          this.items.splice(low, 0, patient);
+          return low; // Return exact 0-based queue insertion index for telemetry/logging
+        }
+
+        dequeue() {
+          return this.items.shift() || null;
+        }
+
+        peek() {
+          return this.items[0] || null;
+        }
+
+        size() {
+          return this.items.length;
+        }
+
+        clear() {
+          this.items = [];
+        }
+
+        getBreakdown() {
+          let critical = 0, urgent = 0, nonUrgent = 0;
+          for (const p of this.items) {
+            if (p.priority === 1) critical++;
+            else if (p.priority === 2) urgent++;
+            else nonUrgent++;
+          }
+          return { critical, urgent, nonUrgent, total: this.items.length };
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         3. SIMULATION STATE
+         ------------------------------------------------------------------------ */
+      const state = {
+        running: false,
+        hasStartedOnce: false,
+        surgeMode: false,
+        soundEnabled: true,
+        manualTriageMode: false,
+        randomEventsEnabled: true,
+        simTime: 0,              // Elapsed simulation seconds
+        nextArrivalTimer: 3.5,   // Countdown until next auto-generated patient
+        nextEventTimer: 22.0,    // Countdown until next random hospital event
+        arrivalLevel: 3,
+        speedMultiplier: 1.0,
+        patientCounter: 1000,
+        arrivalSequence: 0,
+
+        // Arcade Game State (Stars, Score, Streak, Power-Ups, Events)
+        reputation: 4.2,         // 1.0 to 5.0 stars
+        score: 0,
+        streak: 0,
+        pendingTriage: null,     // { patient, timer, maxTimer } when in Manual Triage Mode
+        activeEvent: null,       // { id, icon, title, desc, remaining }
+        powerups: {
+          espresso: { active: 0, cooldown: 0, maxCd: 14, duration: 8 },
+          resident: { active: 0, cooldown: 0, maxCd: 20, duration: 15 },
+          divert: { active: 0, cooldown: 0, maxCd: 16, duration: 10 }
+        },
+        residentDoctor: null,    // Temporary 5th doctor during Extra Resident power-up
+
+        queue: new PriorityFIFOQueue(),
+        doctors: [],
+        discharged: [],
+        leftWithoutSeen: 0,
+
+        // Visual 2D Game World Entities
+        avatars: new Map(),      // patient.id -> animated floor character
+        exitingAvatars: [],      // discharged patients walking out exit corridor
+        floatingTexts: [],       // "+1 Discharged", "STAT BOOST!", "CRITICAL!" popups
+        ambulanceFlash: 0,       // siren glow intensity (0..1)
+        triageScanPulse: 0,      // nurse scanner ring pulse (0..1)
+        selectedEntity: null,    // { type: 'doctor'|'patient'|'nurse', id: string }
+        hoveredEntity: null,     // { type, id, x, y, label, sub }
+        mousePos: { x: -100, y: -100 },
+        animTime: 0,             // Visual animation phase
+
+        // Telemetry accumulators
+        totalCompletedWaitTime: 0,
+        completedWaitCount: 0,
+        totalDoctorBusySeconds: 0,
+
+        // Chart time-series history
+        chartHistory: [],
+        lastChartSampleTime: -1,
+
+        // Activity log entries
+        logs: []
+      };
+
+      /* ------------------------------------------------------------------------
+         3B. SYNTHESIZED WEB AUDIO GAME / HOSPITAL SOUND EFFECTS (ZERO EXTERNAL FILES)
+         ------------------------------------------------------------------------ */
+      let audioCtx = null;
+
+      function playTone(freq, duration = 0.14, type = "sine", volume = 0.06, delay = 0) {
+        if (!state.soundEnabled) return;
+        try {
+          if (!audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return;
+            audioCtx = new AudioContextClass();
+          }
+          if (audioCtx.state === "suspended") {
+            audioCtx.resume();
+          }
+          const now = audioCtx.currentTime + delay;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(volume, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        } catch (_) {
+          // Ignore audio context restrictions if blocked before user gesture
+        }
+      }
+
+      function playSfx(kind) {
+        if (!state.soundEnabled) return;
+        if (kind === "arrival-critical") {
+          playTone(780, 0.13, "triangle", 0.07, 0);
+          playTone(980, 0.16, "triangle", 0.07, 0.13);
+        } else if (kind === "arrival") {
+          playTone(520, 0.1, "sine", 0.045, 0);
+          playTone(660, 0.12, "sine", 0.045, 0.09);
+        } else if (kind === "dispatch") {
+          playTone(440, 0.09, "sine", 0.04, 0);
+          playTone(587, 0.12, "sine", 0.045, 0.08);
+        } else if (kind === "discharge") {
+          playTone(523.25, 0.1, "sine", 0.05, 0);
+          playTone(659.25, 0.1, "sine", 0.05, 0.08);
+          playTone(783.99, 0.18, "sine", 0.055, 0.16);
+        } else if (kind === "boost") {
+          playTone(600, 0.08, "triangle", 0.06, 0);
+          playTone(800, 0.08, "triangle", 0.06, 0.07);
+          playTone(1060, 0.15, "triangle", 0.065, 0.14);
+        } else if (kind === "click") {
+          playTone(640, 0.05, "sine", 0.03, 0);
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         4. HELPER UTILITIES
+         ------------------------------------------------------------------------ */
+      function formatSeconds(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const mins = Math.floor(s / 60);
+        const rem = s % 60;
+        return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+      }
+
+      function randomInt(min, max) {
+        return Math.floor(Math.random() * (max - min + 1)) + min;
+      }
+
+      function pickRandom(arr) {
+        return arr[Math.floor(Math.random() * arr.length)];
+      }
+
+      function generatePatientData(forcedPriority = null, customName = null, customCondition = null) {
+        state.patientCounter += 1;
+        state.arrivalSequence += 1;
+
+        // Determine priority based on normal vs surge distribution if not forced
+        let priority = forcedPriority;
+        if (!priority) {
+          const roll = Math.random();
+          if (state.surgeMode) {
+            // Surge Mode: 42% Critical, 43% Urgent, 15% Non-Urgent
+            priority = roll < 0.42 ? 1 : roll < 0.85 ? 2 : 3;
+          } else {
+            // Standard ER distribution: 20% Critical, 45% Urgent, 35% Non-Urgent
+            priority = roll < 0.20 ? 1 : roll < 0.65 ? 2 : 3;
+          }
+        }
+
+        const conditionPool = CONDITIONS_BY_PRIORITY[priority];
+        const chosenCondition = pickRandom(conditionPool);
+        const duration = randomInt(chosenCondition.minDur, chosenCondition.maxDur);
+
+        const fullName = customName && customName.trim().length > 0
+          ? customName.trim()
+          : `${pickRandom(FIRST_NAMES)} ${pickRandom(LAST_NAMES)}`;
+
+        const conditionText = customCondition && customCondition.trim().length > 0
+          ? customCondition.trim()
+          : chosenCondition.label;
+
+        const age = randomInt(18, 84);
+        const sex = Math.random() < 0.5 ? "F" : "M";
+        const maxPatience = priority === 1 ? 24 : priority === 2 ? 34 : 44;
+
+        // Distinct character appearance tokens for the 2D floor avatar
+        const skinTones = ["#f8d5c2", "#eab89d", "#c98e6b", "#8d5524", "#f1c27d", "#a5694f"];
+        const hairColors = ["#1e293b", "#451a03", "#78350f", "#d97706", "#94a3b8", "#0f172a"];
+        const shirtColors = ["#38bdf8", "#818cf8", "#34d399", "#fb7185", "#c084fc", "#60a5fa", "#2dd4bf"];
+
+        return {
+          id: `PT-${state.patientCounter}`,
+          arrivalSeq: state.arrivalSequence,
+          name: fullName,
+          demographics: `${age}y / ${sex}`,
+          priority,
+          truePriority: priority,
+          condition: conditionText,
+          arrivalTime: state.simTime,
+          treatmentDuration: duration,
+          remainingTime: duration,
+          patience: maxPatience,
+          maxPatience,
+          comforted: false,
+          appearance: {
+            skin: pickRandom(skinTones),
+            hair: pickRandom(hairColors),
+            shirt: pickRandom(shirtColors)
+          }
+        };
+      }
+
+      function adjustReputation(delta) {
+        const mult = (state.activeEvent && state.activeEvent.id === "vip" && delta > 0) ? 2 : 1;
+        state.reputation = Math.min(5.0, Math.max(1.0, state.reputation + delta * mult));
+      }
+
+      function awardPoints(basePoints) {
+        const streakMult = 1 + Math.min(1.5, state.streak * 0.1);
+        const vipMult = (state.activeEvent && state.activeEvent.id === "vip") ? 2 : 1;
+        const total = Math.round(basePoints * streakMult * vipMult);
+        state.score += total;
+        return total;
+      }
+
+      function addLog(type, htmlMessage) {
+        state.logs.unshift({
+          time: formatSeconds(state.simTime),
+          type,
+          message: htmlMessage
+        });
+        if (state.logs.length > 90) {
+          state.logs.pop();
+        }
+        renderLogs();
+      }
+
+      /* ------------------------------------------------------------------------
+         5. CORE SCHEDULER & DISPATCH ENGINE
+         ------------------------------------------------------------------------ */
+      function initDoctors() {
+        const docVisuals = [
+          { coatAccent: "#14b8a6", hair: "#3b2314", skin: "#f1c27d", glasses: true },
+          { coatAccent: "#3b82f6", hair: "#0f172a", skin: "#8d5524", glasses: false },
+          { coatAccent: "#a855f7", hair: "#1e1b4b", skin: "#c98e6b", glasses: true },
+          { coatAccent: "#06b6d4", hair: "#1e293b", skin: "#eab89d", glasses: false }
+        ];
+        state.doctors = DOCTORS_CONFIG.map((doc, idx) => ({
+          ...doc,
+          currentPatient: null,
+          patientsTreated: 0,
+          visual: docVisuals[idx % docVisuals.length],
+          boostFlash: 0
+        }));
+      }
+
+      function spawnFloatingText(normX, normY, text, color = "#5eead4") {
+        state.floatingTexts.push({
+          nx: normX,
+          ny: normY,
+          text,
+          color,
+          life: 1.8,
+          maxLife: 1.8
+        });
+      }
+
+      function ensurePatientAvatar(patient) {
+        if (!state.avatars.has(patient.id)) {
+          state.avatars.set(patient.id, {
+            patient,
+            nx: 0.055, // Starts at Ambulance Entrance Door
+            ny: 0.44 + (Math.random() - 0.5) * 0.08,
+            targetNx: 0.16,
+            targetNy: 0.44,
+            walkPhase: Math.random() * Math.PI * 2,
+            isMoving: true,
+            zone: "entrance",
+            bayIndex: -1
+          });
+        }
+        return state.avatars.get(patient.id);
+      }
+
+      function enqueueAndDispatch(patient, sourceLabel = "Arrival") {
+        // Respect Divert Ambulance power-up for automated non-critical arrivals
+        if (sourceLabel === "Auto" && state.powerups.divert.active > 0 && patient.priority !== 1) {
+          spawnFloatingText(0.06, 0.38, `DIVERTED ${patient.id}`, "#60a5fa");
+          addLog("system", `Ambulance Diversion routed non-critical <strong>${patient.id}</strong> (${PRIORITY_META[patient.priority].label}) to partner clinic.`);
+          return;
+        }
+
+        // If Manual Triage Mode is active and this is a natural arrival without an open triage prompt, pause at Triage Desk
+        if (state.manualTriageMode && sourceLabel === "Auto" && !state.pendingTriage) {
+          const av = ensurePatientAvatar(patient);
+          av.zone = "triage";
+          av.targetNx = 0.13;
+          av.targetNy = 0.45;
+          state.pendingTriage = {
+            patient,
+            timer: 6.5,
+            maxTimer: 6.5
+          };
+          playSfx("arrival");
+          renderManualTriagePopup();
+          return;
+        }
+
+        finalizePatientEnqueue(patient);
+      }
+
+      function finalizePatientEnqueue(patient) {
+        const insertIndex = state.queue.enqueue(patient);
+        const pMeta = PRIORITY_META[patient.priority];
+
+        // Trigger visual arrival effects on the 2D hospital floor
+        ensurePatientAvatar(patient);
+        state.triageScanPulse = 1.0;
+
+        if (patient.priority === 1) {
+          state.ambulanceFlash = 1.0;
+          spawnFloatingText(0.15, 0.34, `CRITICAL! ${patient.id}`, "#f87171");
+          playSfx("arrival-critical");
+        } else {
+          spawnFloatingText(0.15, 0.36, `+ ${patient.id} (${pMeta.short})`, patient.priority === 2 ? "#fbbf24" : "#34d399");
+          playSfx("arrival");
+        }
+
+        addLog(
+          "arrival",
+          `<strong>${patient.id}</strong> (${patient.name}) triaged as <strong>${pMeta.label.toUpperCase()}</strong> [Seq #${patient.arrivalSeq}] &rarr; Inserted at Queue Position <strong>#${insertIndex + 1}</strong>.`
+        );
+
+        // Immediately attempt to assign waiting patients to any idle doctors
+        dispatchAvailableDoctors();
+        updateFloorTargets();
+        renderAll();
+      }
+
+      function resolveManualTriage(chosenPriority, isTimeout = false) {
+        if (!state.pendingTriage) return;
+        const { patient } = state.pendingTriage;
+        state.pendingTriage = null;
+        document.getElementById("manualTriagePopup").classList.remove("visible");
+
+        if (!isTimeout) {
+          patient.priority = chosenPriority;
+          if (chosenPriority === patient.truePriority) {
+            state.streak += 1;
+            const pts = awardPoints(100);
+            adjustReputation(0.06);
+            spawnFloatingText(0.155, 0.30, `EXACT TRIAGE! +${pts}`, "#34d399");
+            playSfx("boost");
+            addLog("dispatch", `<strong>Manual Triage Exact Match!</strong> ${patient.id} classified as ${PRIORITY_META[chosenPriority].label} (+${pts} pts).`);
+          } else {
+            state.streak = 0;
+            adjustReputation(-0.08);
+            const trueLabel = PRIORITY_META[patient.truePriority].label;
+            spawnFloatingText(0.155, 0.30, `Expected ${trueLabel}!`, "#fbbf24");
+            playSfx("click");
+            addLog("surge", `<strong>Triage Mismatch:</strong> ${patient.id} (${patient.condition}) was clinically ${trueLabel}, queued as ${PRIORITY_META[chosenPriority].label}.`);
+          }
+        } else {
+          addLog("system", `Auto-triage fallback assigned <strong>${patient.id}</strong> as ${PRIORITY_META[patient.priority].label}.`);
+        }
+
+        finalizePatientEnqueue(patient);
+      }
+
+      function dispatchAvailableDoctors() {
+        let dispatchedAny = false;
+        const allStaff = state.residentDoctor ? [...state.doctors, state.residentDoctor] : state.doctors;
+
+        allStaff.forEach((doc, bayIndex) => {
+          if (!doc.currentPatient && state.queue.size() > 0) {
+            const nextPatient = state.queue.dequeue();
+            const waitDuration = state.simTime - nextPatient.arrivalTime;
+
+            state.totalCompletedWaitTime += waitDuration;
+            state.completedWaitCount += 1;
+
+            doc.currentPatient = nextPatient;
+            dispatchedAny = true;
+            const pMeta = PRIORITY_META[nextPatient.priority];
+
+            const av = ensurePatientAvatar(nextPatient);
+            av.zone = "bay";
+            av.bayIndex = bayIndex;
+
+            addLog(
+              "dispatch",
+              `<strong>${doc.name}</strong> (${doc.bay}) admitted <strong>${nextPatient.id}</strong> (${pMeta.short}, Seq #${nextPatient.arrivalSeq}) after <strong>${waitDuration.toFixed(1)}s</strong> wait.`
+            );
+          }
+        });
+        if (dispatchedAny) {
+          playSfx("dispatch");
+        }
+      }
+
+      function triggerRandomHospitalEvent(forcedEvent = null) {
+        const chosen = forcedEvent || pickRandom(HOSPITAL_EVENTS);
+        state.activeEvent = {
+          id: chosen.id,
+          icon: chosen.icon,
+          title: chosen.title,
+          desc: chosen.desc,
+          remaining: chosen.duration
+        };
+
+        const banner = document.getElementById("eventBanner");
+        document.getElementById("eventBannerIcon").textContent = chosen.icon;
+        document.getElementById("eventBannerTitle").textContent = chosen.title;
+        document.getElementById("eventBannerDesc").textContent = chosen.desc;
+        document.getElementById("eventBannerTimer").textContent = `${chosen.duration}s`;
+        banner.classList.add("active");
+
+        playSfx("arrival-critical");
+        addLog("surge", `<strong>EVENT: ${chosen.title}</strong> &mdash; ${chosen.desc}`);
+        if (chosen.onStart) chosen.onStart();
+        renderAll();
+      }
+
+      /* ------------------------------------------------------------------------
+         6. SIMULATION CLOCK, PLAYBACK & QUEUE TELEMETRY HELPERS
+         ------------------------------------------------------------------------ */
+      const TICK_MS = 100;
+
+      function scheduleNextArrival() {
+        const baseInterval = ARRIVAL_LEVELS[state.arrivalLevel].interval;
+        const surgeFactor = state.surgeMode ? 0.35 : 1.0;
+        const jitter = 0.75 + Math.random() * 0.5;
+        state.nextArrivalTimer = Math.max(0.6, baseInterval * surgeFactor * jitter);
+      }
+
+      function recordChartPoint(force = false) {
+        if (!force && state.simTime - state.lastChartSampleTime < 1.0) return;
+        state.lastChartSampleTime = state.simTime;
+        const breakdown = state.queue.getBreakdown();
+        state.chartHistory.push({
+          time: state.simTime,
+          total: breakdown.total,
+          critical: breakdown.critical,
+          urgent: breakdown.urgent,
+          nonUrgent: breakdown.nonUrgent
+        });
+        if (state.chartHistory.length > 80) {
+          state.chartHistory.shift();
+        }
+      }
+
+      function updateControlButtons() {
+        const btnStart = document.getElementById("btnStart");
+        const btnStartText = document.getElementById("btnStartText");
+        const btnPause = document.getElementById("btnPause");
+        const badge = document.getElementById("simStatusBadge");
+        const statusText = document.getElementById("simStatusText");
+
+        if (state.running) {
+          btnStart.disabled = true;
+          btnPause.disabled = false;
+          badge.className = "status-indicator running";
+          statusText.textContent = "Running";
+          btnStartText.textContent = "Running";
+        } else {
+          btnStart.disabled = false;
+          btnPause.disabled = true;
+          badge.className = "status-indicator paused";
+          statusText.textContent = state.hasStartedOnce ? "Paused" : "Ready";
+          btnStartText.textContent = state.hasStartedOnce ? "Resume" : "Start Simulation";
+        }
+      }
+
+      function startSimulation() {
+        if (state.running) return;
+        state.running = true;
+        if (!state.hasStartedOnce) {
+          state.hasStartedOnce = true;
+          // Seed initial patients on first start so the priority queue & bays immediately showcase action
+          enqueueAndDispatch(generatePatientData(3), "Manual");
+          enqueueAndDispatch(generatePatientData(2), "Manual");
+          enqueueAndDispatch(generatePatientData(1), "Manual");
+          enqueueAndDispatch(generatePatientData(3), "Manual");
+        }
+        dispatchAvailableDoctors();
+        updateFloorTargets();
+        updateControlButtons();
+        addLog("system", "Simulation clock active — Priority + FIFO dispatch loop running.");
+        playSfx("dispatch");
+      }
+
+      function pauseSimulation() {
+        if (!state.running) return;
+        state.running = false;
+        updateControlButtons();
+        addLog("system", "Simulation paused — Clock, countdowns, and character movement frozen.");
+        playSfx("click");
+      }
+
+      function simulationStep() {
+        if (!state.running) return;
+
+        const dt = (TICK_MS / 1000) * state.speedMultiplier;
+        state.simTime += dt;
+
+        // 0. Update Power-Up timers, Random Event timers, and Manual Triage prompt timer
+        Object.keys(state.powerups).forEach(k => {
+          const pu = state.powerups[k];
+          if (pu.active > 0) {
+            pu.active = Math.max(0, pu.active - dt);
+            if (pu.active === 0 && k === "resident" && state.residentDoctor) {
+              // If resident still has a patient, finish or return to front of queue cleanly
+              if (state.residentDoctor.currentPatient) {
+                const leftover = state.residentDoctor.currentPatient;
+                state.residentDoctor.currentPatient = null;
+                state.queue.enqueue(leftover);
+              }
+              state.residentDoctor = null;
+              updateFloorTargets();
+              addLog("system", "Rapid Care Resident shift concluded.");
+            }
+          }
+          if (pu.cooldown > 0) {
+            pu.cooldown = Math.max(0, pu.cooldown - dt);
+          }
+        });
+
+        if (state.activeEvent) {
+          state.activeEvent.remaining -= dt;
+          if (state.activeEvent.remaining <= 0) {
+            state.activeEvent = null;
+            document.getElementById("eventBanner").classList.remove("active");
+          } else {
+            document.getElementById("eventBannerTimer").textContent = `${Math.ceil(state.activeEvent.remaining)}s`;
+          }
+        } else if (state.randomEventsEnabled) {
+          state.nextEventTimer -= dt;
+          if (state.nextEventTimer <= 0) {
+            state.nextEventTimer = randomInt(24, 36);
+            triggerRandomHospitalEvent();
+          }
+        }
+
+        if (state.pendingTriage) {
+          state.pendingTriage.timer -= dt;
+          if (state.pendingTriage.timer <= 0) {
+            resolveManualTriage(state.pendingTriage.patient.truePriority, true);
+          } else {
+            renderManualTriagePopup();
+          }
+        }
+
+        // 1. Advance Waiting Patients' Patience / Stability Meters
+        for (let i = state.queue.items.length - 1; i >= 0; i--) {
+          const wp = state.queue.items[i];
+          const patienceDrain = wp.comforted ? dt * 0.55 : dt;
+          wp.patience -= patienceDrain;
+
+          if (wp.patience <= 0) {
+            const av = state.avatars.get(wp.id);
+            if (wp.priority === 1) {
+              // Critical patient requires emergency code stabilization (stays in queue, resets patience, penalizes stars)
+              wp.patience = wp.maxPatience * 0.65;
+              state.streak = 0;
+              adjustReputation(-0.25);
+              if (av) spawnFloatingText(av.nx, av.ny - 0.08, "CODE BLUE STABILIZED! -0.25★", "#ef4444");
+              playSfx("arrival-critical");
+              addLog("surge", `<strong>Code Blue Alert:</strong> Critical patient <strong>${wp.id}</strong> destabilized while waiting! Emergency team stabilized vitals (-0.25★).`);
+            } else {
+              // Urgent / Non-Urgent patient leaves frustrated (LWBS)
+              state.queue.items.splice(i, 1);
+              state.leftWithoutSeen += 1;
+              state.streak = 0;
+              adjustReputation(-0.15);
+              if (av) {
+                spawnFloatingText(av.nx, av.ny - 0.08, "LEFT FRUSTRATED! -0.15★", "#f59e0b");
+                av.zone = "exiting";
+                av.targetNx = 0.96;
+                av.targetNy = 0.85;
+                state.exitingAvatars.push(av);
+                state.avatars.delete(wp.id);
+              }
+              playSfx("click");
+              addLog("surge", `<strong>${wp.id}</strong> (${wp.name}) left without being seen after patience expired (-0.15★).`);
+            }
+          }
+        }
+
+        // 2. Advance active treatments across all doctors (including Espresso / Chief Surgeon speed multipliers)
+        let busyCount = 0;
+        let anyDischarged = false;
+        const speedBuff = (state.powerups.espresso.active > 0 ? 2.0 : 1.0) *
+                          (state.activeEvent && state.activeEvent.id === "surgeon" ? 1.5 : 1.0);
+
+        const activeDoctors = state.residentDoctor ? [...state.doctors, state.residentDoctor] : state.doctors;
+
+        activeDoctors.forEach((doc, bayIndex) => {
+          if (doc.boostFlash > 0) {
+            doc.boostFlash = Math.max(0, doc.boostFlash - dt * 1.6);
+          }
+          if (doc.currentPatient) {
+            if (bayIndex < 4) busyCount += 1;
+            doc.currentPatient.remainingTime -= dt * speedBuff;
+
+            if (doc.currentPatient.remainingTime <= 0) {
+              const finished = doc.currentPatient;
+              doc.currentPatient = null;
+              doc.patientsTreated += 1;
+              state.discharged.push(finished);
+              anyDischarged = true;
+
+              // Calculate Game Score, Streak & Reputation Reward
+              const basePts = finished.priority === 1 ? 300 : finished.priority === 2 ? 150 : 75;
+              const patienceRatio = Math.max(0, finished.patience / finished.maxPatience);
+              const speedBonus = patienceRatio > 0.5 ? 50 : 0;
+              state.streak += 1;
+              const earnedPts = awardPoints(basePts + speedBonus);
+              adjustReputation(finished.priority === 1 ? 0.12 : 0.06);
+
+              // Move patient avatar to exit corridor with celebratory callout
+              const av = state.avatars.get(finished.id);
+              if (av) {
+                av.zone = "exiting";
+                av.targetNx = 0.96;
+                av.targetNy = 0.50;
+                state.exitingAvatars.push(av);
+                state.avatars.delete(finished.id);
+              }
+              const bayCoords = getBayNormalizedCoords(bayIndex);
+              spawnFloatingText(bayCoords.nx, bayCoords.ny - 0.08, `+${earnedPts} PTS ♥`, "#34d399");
+              playSfx("discharge");
+
+              if (state.selectedEntity && state.selectedEntity.type === "patient" && state.selectedEntity.id === finished.id) {
+                closeInspector();
+              }
+
+              addLog(
+                "discharge",
+                `<strong>${finished.id}</strong> (${finished.name}) discharged from <strong>${doc.bay}</strong> (+${earnedPts} pts, Streak ${state.streak}x).`
+              );
+            }
+          }
+        });
+
+        // Accumulate doctor busy time for accurate utilization %
+        state.totalDoctorBusySeconds += busyCount * dt;
+
+        // 3. If any doctor freed up, immediately dispatch next priority+FIFO patient
+        if (anyDischarged) {
+          dispatchAvailableDoctors();
+        }
+
+        // 4. Handle automated patient arrivals
+        state.nextArrivalTimer -= dt;
+        if (state.nextArrivalTimer <= 0) {
+          const newPatient = generatePatientData();
+          scheduleNextArrival();
+          enqueueAndDispatch(newPatient, "Auto");
+        }
+
+        // 5. Update floor positions, record chart sample & refresh UI
+        updateFloorTargets();
+        recordChartPoint(false);
+        renderAll();
+      }
+      function resetSimulation() {
+        state.running = false;
+        state.hasStartedOnce = false;
+        state.surgeMode = false;
+        state.simTime = 0;
+        state.nextArrivalTimer = 3.0;
+        state.nextEventTimer = 22.0;
+        state.patientCounter = 1000;
+        state.arrivalSequence = 0;
+        state.reputation = 4.2;
+        state.score = 0;
+        state.streak = 0;
+        state.pendingTriage = null;
+        state.activeEvent = null;
+        state.residentDoctor = null;
+        state.leftWithoutSeen = 0;
+        Object.keys(state.powerups).forEach(k => {
+          state.powerups[k].active = 0;
+          state.powerups[k].cooldown = 0;
+        });
+
+        state.totalCompletedWaitTime = 0;
+        state.completedWaitCount = 0;
+        state.totalDoctorBusySeconds = 0;
+        state.chartHistory = [];
+        state.lastChartSampleTime = -1;
+        state.logs = [];
+        state.avatars.clear();
+        state.exitingAvatars = [];
+        state.floatingTexts = [];
+        state.ambulanceFlash = 0;
+        state.triageScanPulse = 0;
+        closeInspector();
+
+        state.queue.clear();
+        initDoctors();
+
+        // Update Surge & Event UI
+        document.getElementById("surgeBanner").classList.remove("active");
+        document.getElementById("eventBanner").classList.remove("active");
+        document.getElementById("manualTriagePopup").classList.remove("visible");
+        const surgeBtn = document.getElementById("btnSurge");
+        surgeBtn.classList.remove("active");
+        document.getElementById("btnSurgeText").textContent = "Surge: OFF";
+
+        recordChartPoint(true);
+        addLog("system", "System reset complete. All queues, stations, score, and telemetry cleared.");
+        updateControlButtons();
+        renderAll();
+      }
+
+      function toggleSurgeMode() {
+        state.surgeMode = !state.surgeMode;
+        const banner = document.getElementById("surgeBanner");
+        const btn = document.getElementById("btnSurge");
+        const label = document.getElementById("btnSurgeText");
+
+        if (state.surgeMode) {
+          banner.classList.add("active");
+          btn.classList.add("active");
+          label.textContent = "Surge: ON";
+          state.nextArrivalTimer = Math.min(state.nextArrivalTimer, 1.0);
+          addLog("surge", "<strong>EMERGENCY SURGE PROTOCOL ACTIVATED</strong> &mdash; Arrival frequency surged &amp; acuity escalated.");
+        } else {
+          banner.classList.remove("active");
+          btn.classList.remove("active");
+          label.textContent = "Surge: OFF";
+          addLog("system", "Emergency Surge Mode deactivated. Returning to standard triage arrival rates.");
+        }
+        renderAll();
+      }
+
+      function injectPatient(priority = null, customName = null, customCondition = null) {
+        const patient = generatePatientData(priority, customName, customCondition);
+        recordChartPoint(true);
+        enqueueAndDispatch(patient, "Manual");
+      }
+
+      /* ------------------------------------------------------------------------
+         8. UI RENDERING FUNCTIONS
+         ------------------------------------------------------------------------ */
+      function renderDoctors() {
+        const grid = document.getElementById("doctorsGrid");
+        let activeCount = 0;
+
+        grid.innerHTML = state.doctors.map(doc => {
+          const p = doc.currentPatient;
+          if (!p) {
+            return `
+              <article class="doctor-card">
+                <div class="doc-top">
+                  <div class="doc-profile">
+                    <div class="doc-avatar">${doc.initials}</div>
+                    <div class="doc-info">
+                      <h3>${doc.name}</h3>
+                      <p>${doc.bay} &bull; ${doc.specialty}</p>
+                    </div>
+                  </div>
+                  <span class="bay-status idle">Available</span>
+                </div>
+                <div class="doc-patient-slot">
+                  <div class="idle-placeholder">
+                    Station Ready &bull; Polling Priority Queue
+                  </div>
+                </div>
+              </article>
+            `;
+          }
+
+          activeCount += 1;
+          const pMeta = PRIORITY_META[p.priority];
+          const elapsed = p.treatmentDuration - p.remainingTime;
+          const pct = Math.min(100, Math.max(0, (elapsed / p.treatmentDuration) * 100));
+          const cardClass = p.priority === 1 ? "doctor-card busy busy-critical" : "doctor-card busy";
+
+          return `
+            <article class="${cardClass}">
+              <div class="doc-top">
+                <div class="doc-profile">
+                  <div class="doc-avatar">${doc.initials}</div>
+                  <div class="doc-info">
+                    <h3>${doc.name}</h3>
+                    <p>${doc.bay} &bull; ${doc.specialty}</p>
+                  </div>
+                </div>
+                <span class="bay-status treating">Treating</span>
+              </div>
+              <div class="doc-patient-slot occupied">
+                <div>
+                  <div class="slot-patient-header">
+                    <span class="patient-id-tag">${p.id} &bull; Seq #${p.arrivalSeq}</span>
+                    <span class="prio-badge ${pMeta.key}">${pMeta.label}</span>
+                  </div>
+                  <div class="slot-patient-name">${p.name} <span style="font-weight:400; font-size:0.75rem; color:var(--text-secondary);">(${p.demographics})</span></div>
+                  <div class="slot-condition">${p.condition}</div>
+                </div>
+                <div class="progress-wrap">
+                  <div class="progress-meta">
+                    <span>Treatment Progress</span>
+                    <span>${Math.max(0, p.remainingTime).toFixed(1)}s left</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill ${pMeta.key}" style="width: ${pct.toFixed(1)}%"></div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("");
+
+        document.getElementById("bayCapacityBadge").textContent = `${activeCount} / 4 Active`;
+      }
+
+      function renderQueue() {
+        const list = document.getElementById("queueList");
+        const items = state.queue.items;
+
+        if (items.length === 0) {
+          list.innerHTML = `
+            <div class="queue-empty">
+              No patients currently waiting in triage queue.<br/>
+              <span style="font-size:0.78rem;">New arrivals are immediately dispatched when a doctor is available.</span>
+            </div>
+          `;
+          return;
+        }
+
+        list.innerHTML = items.map((p, index) => {
+          const pMeta = PRIORITY_META[p.priority];
+          const waitSec = Math.max(0, state.simTime - p.arrivalTime);
+          const patPct = Math.max(0, Math.min(100, (p.patience / p.maxPatience) * 100));
+          const patColor = patPct > 50 ? "#10b981" : patPct > 25 ? "#f59e0b" : "#ef4444";
+          return `
+            <div class="patient-card ${pMeta.key}">
+              <div class="queue-rank" title="Current Position in Priority+FIFO Queue">#${index + 1}</div>
+              <div class="patient-main">
+                <div class="patient-top-line">
+                  <span class="patient-id-tag">${p.id}</span>
+                  <span class="patient-name">${p.name}</span>
+                  <span class="fifo-seq" title="Arrival Sequence Number (FIFO Tie-Breaker)">Arrival #${p.arrivalSeq}</span>
+                </div>
+                <div class="patient-condition">${p.condition} &bull; ${p.demographics}</div>
+                <div class="patience-row">
+                  <span class="patience-label">Stability:</span>
+                  <div class="patience-track">
+                    <div class="patience-fill" style="width:${patPct.toFixed(0)}%; background:${patColor};"></div>
+                  </div>
+                  <span class="patience-label">${patPct.toFixed(0)}%</span>
+                </div>
+              </div>
+              <div class="patient-right">
+                <span class="prio-badge ${pMeta.key}">${pMeta.label}</span>
+                <span class="wait-timer">Wait: ${waitSec.toFixed(1)}s</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      function renderGameHUD() {
+        const fullStars = Math.round(state.reputation);
+        const starsStr = "★".repeat(fullStars) + "☆".repeat(Math.max(0, 5 - fullStars));
+        document.getElementById("hudStarsVisual").textContent = starsStr;
+        document.getElementById("hudRatingNum").textContent = state.reputation.toFixed(1);
+        document.getElementById("hudScore").textContent = `${state.score.toLocaleString()} PTS`;
+
+        const streakMult = (1 + Math.min(1.5, state.streak * 0.1)).toFixed(1);
+        document.getElementById("hudStreak").textContent = `${state.streak}x (${streakMult}x Bonus)`;
+
+        const eventEl = document.getElementById("hudEventStatus");
+        if (state.activeEvent) {
+          eventEl.textContent = `${state.activeEvent.icon} ${state.activeEvent.title}`;
+          eventEl.style.color = "#fbbf24";
+        } else if (state.powerups.espresso.active > 0) {
+          eventEl.textContent = `☕ Espresso Rush (${state.powerups.espresso.active.toFixed(1)}s)`;
+          eventEl.style.color = "#fbbf24";
+        } else if (state.residentDoctor) {
+          eventEl.textContent = `🩺 5th Resident Bay (${state.powerups.resident.active.toFixed(1)}s)`;
+          eventEl.style.color = "#34d399";
+        } else if (state.powerups.divert.active > 0) {
+          eventEl.textContent = `🚑 Diverting Traffic (${state.powerups.divert.active.toFixed(1)}s)`;
+          eventEl.style.color = "#60a5fa";
+        } else {
+          eventEl.textContent = state.surgeMode ? "🚨 Mass Casualty Surge" : "Standard Operations";
+          eventEl.style.color = state.surgeMode ? "#fca5a5" : "#5eead4";
+        }
+
+        // Update Power-Up Cooldown Buttons
+        const updatePuBtn = (btnId, badgeId, pu) => {
+          const btn = document.getElementById(btnId);
+          const badge = document.getElementById(badgeId);
+          if (pu.active > 0) {
+            btn.disabled = true;
+            btn.classList.add("active-buff");
+            badge.textContent = `ACTIVE ${pu.active.toFixed(0)}s`;
+          } else if (pu.cooldown > 0) {
+            btn.disabled = true;
+            btn.classList.remove("active-buff");
+            badge.textContent = `${pu.cooldown.toFixed(0)}s`;
+          } else {
+            btn.disabled = false;
+            btn.classList.remove("active-buff");
+            badge.textContent = "READY";
+          }
+        };
+        updatePuBtn("btnPowerEspresso", "cdEspresso", state.powerups.espresso);
+        updatePuBtn("btnPowerResident", "cdResident", state.powerups.resident);
+        updatePuBtn("btnPowerDivert", "cdDivert", state.powerups.divert);
+      }
+
+      function renderManualTriagePopup() {
+        const popup = document.getElementById("manualTriagePopup");
+        if (!state.pendingTriage) {
+          popup.classList.remove("visible");
+          return;
+        }
+        const { patient, timer, maxTimer } = state.pendingTriage;
+        document.getElementById("triagePatientName").textContent = `${patient.id} • ${patient.name} (${patient.demographics})`;
+        document.getElementById("triagePatientSymptom").textContent = `Symptom: ${patient.condition}`;
+        document.getElementById("triageCountdownLabel").textContent = `${Math.max(0, timer).toFixed(1)}s`;
+        const pct = Math.max(0, Math.min(100, (timer / maxTimer) * 100));
+        document.getElementById("triageTimerFill").style.width = `${pct}%`;
+        popup.classList.add("visible");
+      }
+
+      function renderKPIs() {
+        const breakdown = state.queue.getBreakdown();
+        const busyDocs = state.doctors.filter(d => d.currentPatient !== null).length;
+
+        // 1. Waiting Patients
+        document.getElementById("kpiWaiting").textContent = breakdown.total;
+        document.getElementById("kpiCritCount").textContent = `${breakdown.critical} Crit`;
+        document.getElementById("kpiUrgCount").textContent = `${breakdown.urgent} Urg`;
+        document.getElementById("kpiNonCount").textContent = `${breakdown.nonUrgent} Non`;
+
+        // 2. Treating
+        document.getElementById("kpiTreating").textContent = `${busyDocs} / 4`;
+        const openBays = 4 - busyDocs;
+        document.getElementById("kpiTreatingSub").textContent =
+          openBays === 0 ? "All 4 treatment bays occupied" : `${openBays} physician bay${openBays > 1 ? "s" : ""} available`;
+
+        // 3. Discharged
+        document.getElementById("kpiDischarged").textContent = state.discharged.length;
+
+        // 4. Average Wait Time (includes both completed waits and current active queue waits)
+        let currentQueueWaitSum = 0;
+        for (const p of state.queue.items) {
+          currentQueueWaitSum += Math.max(0, state.simTime - p.arrivalTime);
+        }
+        const totalSamples = state.completedWaitCount + state.queue.size();
+        const avgWait = totalSamples > 0
+          ? (state.totalCompletedWaitTime + currentQueueWaitSum) / totalSamples
+          : 0;
+        document.getElementById("kpiAvgWait").textContent = `${avgWait.toFixed(1)}s`;
+
+        // 5. Doctor Utilization %
+        const totalAvailableDoctorSeconds = state.simTime * 4;
+        const utilPct = totalAvailableDoctorSeconds > 0
+          ? Math.min(100, (state.totalDoctorBusySeconds / totalAvailableDoctorSeconds) * 100)
+          : 0;
+        document.getElementById("kpiUtilization").textContent = `${utilPct.toFixed(0)}%`;
+
+        // Clock
+        document.getElementById("simClock").textContent = formatSeconds(state.simTime);
+      }
+
+      function renderLogs() {
+        const container = document.getElementById("activityLog");
+        document.getElementById("logCountBadge").textContent = `${state.logs.length} Event${state.logs.length === 1 ? "" : "s"}`;
+
+        if (state.logs.length === 0) {
+          container.innerHTML = `<div style="color:var(--text-muted); text-align:center; padding:24px;">No simulation events logged yet.</div>`;
+          return;
+        }
+
+        container.innerHTML = state.logs.map(entry => `
+          <div class="log-entry">
+            <span class="log-time">[${entry.time}]</span>
+            <span class="log-tag ${entry.type}">${entry.type}</span>
+            <span class="log-msg">${entry.message}</span>
+          </div>
+        `).join("");
+      }
+
+      /* ------------------------------------------------------------------------
+         9. HIGH-DPI HTML5 CANVAS CHART (Queue Length Over Time)
+         ------------------------------------------------------------------------ */
+      function renderChart() {
+        const canvas = document.getElementById("queueChart");
+        if (!canvas) return;
+
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const width = Math.max(260, rect.width - 20);
+        const height = Math.max(180, rect.height - 20);
+
+        if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+          canvas.width = Math.floor(width * dpr);
+          canvas.height = Math.floor(height * dpr);
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, width, height);
+
+        const padLeft = 36;
+        const padRight = 14;
+        const padTop = 14;
+        const padBottom = 26;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        const data = state.chartHistory;
+        const maxVal = Math.max(5, ...data.map(d => d.total + 1));
+
+        // Draw horizontal gridlines & Y-axis labels
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+        ctx.fillStyle = "#64748b";
+        ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+
+        const gridSteps = 4;
+        for (let i = 0; i <= gridSteps; i++) {
+          const val = Math.round((maxVal / gridSteps) * i);
+          const y = padTop + plotH - (val / maxVal) * plotH;
+          ctx.beginPath();
+          ctx.moveTo(padLeft, y);
+          ctx.lineTo(padLeft + plotW, y);
+          ctx.stroke();
+          ctx.fillText(String(val), padLeft - 8, y);
+        }
+
+        if (data.length < 2) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("Start simulation to stream live queue depth telemetry...", padLeft + plotW / 2, padTop + plotH / 2);
+          ctx.restore();
+          return;
+        }
+
+        const getX = idx => padLeft + (idx / (data.length - 1)) * plotW;
+        const getY = val => padTop + plotH - (val / maxVal) * plotH;
+
+        // Helper to draw smooth series line
+        function drawSeries(key, strokeColor, fillGradient = false, lineWidth = 2) {
+          ctx.beginPath();
+          data.forEach((pt, idx) => {
+            const x = getX(idx);
+            const y = getY(pt[key]);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = "round";
+          ctx.stroke();
+
+          if (fillGradient) {
+            const lastX = getX(data.length - 1);
+            const firstX = getX(0);
+            ctx.lineTo(lastX, padTop + plotH);
+            ctx.lineTo(firstX, padTop + plotH);
+            ctx.closePath();
+            const grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+            grad.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+            grad.addColorStop(1, "rgba(56, 189, 248, 0.0)");
+            ctx.fillStyle = grad;
+            ctx.fill();
+          }
+        }
+
+        // Total Queue area + line
+        drawSeries("total", "#38bdf8", true, 2.4);
+        // Priority breakdown lines
+        drawSeries("critical", "#ef4444", false, 1.7);
+        drawSeries("urgent", "#f59e0b", false, 1.5);
+        drawSeries("nonUrgent", "#10b981", false, 1.5);
+
+        // X-axis time labels
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const labelIndices = [0, Math.floor((data.length - 1) / 2), data.length - 1];
+        labelIndices.forEach(idx => {
+          const x = getX(idx);
+          ctx.fillText(formatSeconds(data[idx].time), x, padTop + plotH + 7);
+        });
+
+        ctx.restore();
+      }
+
+      function renderAll() {
+        renderDoctors();
+        renderQueue();
+        renderKPIs();
+        renderGameHUD();
+        renderChart();
+        refreshInspectorIfOpen();
+      }
+
+      /* ------------------------------------------------------------------------
+         9B. INTERACTIVE 2D GAME-LIKE HOSPITAL FLOOR ENGINE & ANIMATION LOOP
+         ------------------------------------------------------------------------ */
+      function getBayNormalizedCoords(bayIndex) {
+        if (bayIndex === 4) {
+          // Temporary 5th Rapid Care Resident Station in center corridor
+          return { nx: 0.72, ny: 0.51 };
+        }
+        // 2x2 grid of Treatment Bays located in the center-right zone (nx: 0.56..0.88)
+        const col = bayIndex % 2;
+        const row = Math.floor(bayIndex / 2);
+        return {
+          nx: col === 0 ? 0.635 : 0.805,
+          ny: row === 0 ? 0.28 : 0.74
+        };
+      }
+
+      function updateFloorTargets() {
+        // Assign waiting room slot targets ordered by Priority + FIFO rank
+        state.queue.items.forEach((patient, rankIdx) => {
+          const av = ensurePatientAvatar(patient);
+          av.zone = "waiting";
+          av.bayIndex = -1;
+
+          // 3 Priority Waiting Columns (Critical front-right, Urgent middle, Non-Urgent left)
+          // Within each column, patients line up top-to-bottom in FIFO order
+          const colX = patient.priority === 1 ? 0.455 : patient.priority === 2 ? 0.365 : 0.275;
+          // Count how many patients of the same priority are ahead of this patient
+          let samePrioAhead = 0;
+          for (let i = 0; i < rankIdx; i++) {
+            if (state.queue.items[i].priority === patient.priority) {
+              samePrioAhead++;
+            }
+          }
+          const slotRow = samePrioAhead % 6;
+          const overflowShift = Math.floor(samePrioAhead / 6) * -0.025;
+          av.targetNx = colX + overflowShift;
+          av.targetNy = 0.27 + slotRow * 0.115;
+        });
+
+        // Ensure patients in doctor bays target the bed inside their assigned bay
+        const allStaff = state.residentDoctor ? [...state.doctors, state.residentDoctor] : state.doctors;
+        allStaff.forEach((doc, bayIndex) => {
+          if (doc.currentPatient) {
+            const av = ensurePatientAvatar(doc.currentPatient);
+            const bayPos = getBayNormalizedCoords(bayIndex);
+            av.zone = "bay";
+            av.bayIndex = bayIndex;
+            av.targetNx = bayPos.nx - 0.015;
+            av.targetNy = bayPos.ny + 0.015;
+          }
+        });
+      }
+
+      function stepFloorVisuals(realDt) {
+        // Only advance character movement and particles when running (freezing cleanly on Pause!)
+        const activeDt = state.running ? realDt * Math.min(2.6, Math.max(0.7, state.speedMultiplier * 0.75)) : 0;
+
+        if (activeDt > 0) {
+          state.animTime += activeDt;
+
+          if (state.ambulanceFlash > 0) {
+            state.ambulanceFlash = Math.max(0, state.ambulanceFlash - activeDt * 0.75);
+          }
+          if (state.triageScanPulse > 0) {
+            state.triageScanPulse = Math.max(0, state.triageScanPulse - activeDt * 1.4);
+          }
+
+          // Smoothly move active patient avatars toward their targets
+          state.avatars.forEach(av => {
+            const dx = av.targetNx - av.nx;
+            const dy = av.targetNy - av.ny;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0.003) {
+              const speed = av.patient.priority === 1 ? 0.34 : 0.24;
+              const step = Math.min(dist, speed * activeDt);
+              av.nx += (dx / dist) * step;
+              av.ny += (dy / dist) * step;
+              av.walkPhase += activeDt * 14;
+              av.isMoving = true;
+            } else {
+              av.nx = av.targetNx;
+              av.ny = av.targetNy;
+              av.isMoving = false;
+            }
+          });
+
+          // Move exiting discharged patients out the right corridor
+          for (let i = state.exitingAvatars.length - 1; i >= 0; i--) {
+            const av = state.exitingAvatars[i];
+            av.nx += 0.28 * activeDt;
+            av.walkPhase += activeDt * 15;
+            if (av.nx > 1.03) {
+              state.exitingAvatars.splice(i, 1);
+            }
+          }
+
+          // Float & fade particle callouts
+          for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+            const ft = state.floatingTexts[i];
+            ft.ny -= 0.055 * activeDt;
+            ft.life -= activeDt;
+            if (ft.life <= 0) {
+              state.floatingTexts.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function drawCharacterSprite(ctx, x, y, opts) {
+        const {
+          skin = "#f1c27d",
+          hair = "#1e293b",
+          bodyColor = "#38bdf8",
+          isDoctor = false,
+          isNurse = false,
+          priority = 0,
+          walkPhase = 0,
+          isMoving = false,
+          isLyingDown = false,
+          isSelected = false,
+          isHovered = false,
+          badgeText = "",
+          subTag = "",
+          speechBubble = "",
+          patienceRatio = -1,
+          animTime = 0
+        } = opts;
+
+        ctx.save();
+        ctx.translate(x, y);
+
+        // Selection or Hover target ring on floor
+        if (isSelected || isHovered) {
+          const pulse = 1 + Math.sin(animTime * 6) * 0.08;
+          ctx.beginPath();
+          ctx.ellipse(0, 12, 20 * pulse, 10 * pulse, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = isSelected ? "#14b8a6" : "rgba(255,255,255,0.65)";
+          ctx.lineWidth = isSelected ? 2.5 : 1.6;
+          ctx.stroke();
+        }
+
+        // Priority Glow Aura for Patients
+        if (priority > 0) {
+          const auraColor = priority === 1 ? "rgba(239, 68, 68, 0.34)"
+            : priority === 2 ? "rgba(245, 158, 11, 0.26)"
+            : "rgba(16, 185, 129, 0.22)";
+          ctx.beginPath();
+          ctx.ellipse(0, 11, 16, 8, 0, 0, Math.PI * 2);
+          ctx.fillStyle = auraColor;
+          ctx.fill();
+        }
+
+        if (isLyingDown) {
+          // Patient resting comfortably on treatment bed
+          ctx.fillStyle = bodyColor;
+          drawRoundedRect(ctx, -15, -5, 24, 11, 5);
+          ctx.fill();
+          // Blanket overlay
+          ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
+          drawRoundedRect(ctx, -16, -5, 17, 11, 4);
+          ctx.fill();
+          // Head on pillow
+          ctx.beginPath();
+          ctx.arc(13, 0, 6.5, 0, Math.PI * 2);
+          ctx.fillStyle = skin;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(14.5, -1, 6, -1.1, 1.1);
+          ctx.fillStyle = hair;
+          ctx.fill();
+        } else {
+          // Ground shadow
+          ctx.beginPath();
+          ctx.ellipse(0, 13, 10, 4.5, 0, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(2, 6, 23, 0.55)";
+          ctx.fill();
+
+          const bob = isMoving ? Math.abs(Math.sin(walkPhase)) * -3.2 : Math.sin(animTime * 2.5) * -0.8;
+          const legSwing = isMoving ? Math.sin(walkPhase) * 3.5 : 0;
+
+          // Legs / Shoes
+          ctx.fillStyle = "#1e293b";
+          drawRoundedRect(ctx, -5, 5 + legSwing * 0.4, 4, 8, 2);
+          ctx.fill();
+          drawRoundedRect(ctx, 1, 5 - legSwing * 0.4, 4, 8, 2);
+          ctx.fill();
+
+          // Torso (White lab coat for Doctor, Teal scrubs for Nurse, Casual shirt for Patient)
+          ctx.fillStyle = isDoctor ? "#f8fafc" : isNurse ? "#0d9488" : bodyColor;
+          drawRoundedRect(ctx, -8, -6 + bob, 16, 13, 5);
+          ctx.fill();
+
+          if (isDoctor) {
+            // Scrub inner V-neck & stethoscope
+            ctx.fillStyle = "#0284c7";
+            ctx.beginPath();
+            ctx.moveTo(-3, -6 + bob);
+            ctx.lineTo(3, -6 + bob);
+            ctx.lineTo(0, -1 + bob);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(0, -2 + bob, 4.2, 0.15, Math.PI - 0.15);
+            ctx.stroke();
+          }
+
+          // Head
+          ctx.beginPath();
+          ctx.arc(0, -12 + bob, 6.8, 0, Math.PI * 2);
+          ctx.fillStyle = skin;
+          ctx.fill();
+
+          // Hair
+          ctx.beginPath();
+          ctx.arc(0, -13.5 + bob, 6.9, Math.PI, Math.PI * 2);
+          ctx.fillStyle = hair;
+          ctx.fill();
+
+          if (isNurse) {
+            // Medical cap badge
+            ctx.fillStyle = "#f8fafc";
+            drawRoundedRect(ctx, -4, -21 + bob, 8, 4, 1.5);
+            ctx.fill();
+            ctx.fillStyle = "#ef4444";
+            ctx.fillRect(-1, -20.2 + bob, 2, 2.5);
+            ctx.fillRect(-2, -19.5 + bob, 4, 1.2);
+          }
+        }
+
+        // Floating Character Badge / Nameplate
+        if (badgeText) {
+          const pillBg = priority === 1 ? "#dc2626"
+            : priority === 2 ? "#d97706"
+            : priority === 3 ? "#059669"
+            : isDoctor ? "#0f172a"
+            : "#0d9488";
+          const yOffset = isLyingDown ? -16 : -27;
+          ctx.font = "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const textW = ctx.measureText(badgeText).width;
+          const boxW = textW + 10;
+          drawRoundedRect(ctx, -boxW / 2, yOffset - 8, boxW, 14, 5);
+          ctx.fillStyle = pillBg;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.28)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(badgeText, 0, yOffset - 1);
+        }
+
+        // Expressive Character Speech / Reaction Bubble
+        if (speechBubble) {
+          const bx = 18;
+          const by = isLyingDown ? -18 : -24;
+          ctx.font = "700 10px -apple-system, BlinkMacSystemFont, sans-serif";
+          const bw = Math.max(22, ctx.measureText(speechBubble).width + 10);
+          drawRoundedRect(ctx, bx - bw / 2, by - 9, bw, 16, 7);
+          ctx.fillStyle = "rgba(248, 250, 252, 0.95)";
+          ctx.fill();
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          ctx.fillStyle = "#0f172a";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(speechBubble, bx, by - 1);
+        }
+
+        // Mini Patience / Stability Bar beneath waiting patients
+        if (patienceRatio >= 0 && !isLyingDown) {
+          const barW = 24;
+          drawRoundedRect(ctx, -barW / 2, 16, barW, 3.5, 2);
+          ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          ctx.fill();
+          drawRoundedRect(ctx, -barW / 2, 16, barW * Math.max(0, Math.min(1, patienceRatio)), 3.5, 2);
+          ctx.fillStyle = patienceRatio > 0.5 ? "#10b981" : patienceRatio > 0.25 ? "#f59e0b" : "#ef4444";
+          ctx.fill();
+        }
+
+        if (subTag) {
+          ctx.font = "600 8.5px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#cbd5e1";
+          ctx.textAlign = "center";
+          ctx.fillText(subTag, 0, isLyingDown ? 18 : 26);
+        }
+
+        ctx.restore();
+      }
+
+      function renderHospitalFloor() {
+        const canvas = document.getElementById("hospitalFloorCanvas");
+        if (!canvas) return;
+
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const W = Math.max(320, rect.width);
+        const H = Math.max(260, rect.height);
+
+        if (canvas.width !== Math.floor(W * dpr) || canvas.height !== Math.floor(H * dpr)) {
+          canvas.width = Math.floor(W * dpr);
+          canvas.height = Math.floor(H * dpr);
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        // 1. Hospital Floor Base & Isometric Architectural Tile Grid
+        ctx.fillStyle = "#071124";
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.055)";
+        ctx.lineWidth = 1;
+        const tileSize = 28;
+        for (let gx = 0; gx < W; gx += tileSize) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, H);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < H; gy += tileSize) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(W, gy);
+          ctx.stroke();
+        }
+
+        // Hitbox registry for mouse hover & click interaction
+        const hitboxes = [];
+
+        // 2. ZONE A: AMBULANCE BAY & SLIDING DOORS (Left: 0%..11%)
+        const ambW = W * 0.105;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.fillRect(0, 0, ambW, H);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+        ctx.strokeRect(0, 0, ambW, H);
+
+        // Parked Stylized Ambulance Graphic at Top-Left
+        const ambX = ambW * 0.14;
+        const ambY = H * 0.08;
+        const boxW = ambW * 0.72;
+        const boxH = H * 0.22;
+        drawRoundedRect(ctx, ambX, ambY, boxW, boxH, 8);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fill();
+        // Red medical stripe & cross
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(ambX, ambY + boxH * 0.42, boxW, boxH * 0.16);
+        ctx.fillRect(ambX + boxW * 0.44, ambY + boxH * 0.25, boxW * 0.12, boxH * 0.5);
+
+        // Flashing Emergency Light Bar on Ambulance
+        const flashIntensity = state.surgeMode
+          ? (0.5 + 0.5 * Math.sin(state.animTime * 12))
+          : state.ambulanceFlash;
+        if (flashIntensity > 0.05) {
+          const sirenGrad = ctx.createRadialGradient(
+            ambX + boxW * 0.5, ambY + boxH * 0.85, 2,
+            ambX + boxW * 0.5, ambY + boxH * 0.85, boxW * 1.4
+          );
+          sirenGrad.addColorStop(0, `rgba(239, 68, 68, ${0.65 * flashIntensity})`);
+          sirenGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
+          ctx.fillStyle = sirenGrad;
+          ctx.beginPath();
+          ctx.arc(ambX + boxW * 0.5, ambY + boxH * 0.85, boxW * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Automatic Sliding Glass Entrance Doors
+        const doorY = H * 0.36;
+        const doorH = H * 0.24;
+        ctx.fillStyle = "rgba(20, 184, 166, 0.16)";
+        drawRoundedRect(ctx, ambW - 8, doorY, 14, doorH, 4);
+        ctx.fill();
+        ctx.strokeStyle = "#14b8a6";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(ambW * 0.5, H * 0.78);
+        ctx.rotate(-Math.PI / 2);
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.fillText("AMBULANCE BAY", 0, 0);
+        ctx.restore();
+
+        // 3. ZONE B: TRIAGE DESK & NURSE STATION (12%..22%)
+        const triageX = W * 0.155;
+        const triageY = H * 0.45;
+        drawRoundedRect(ctx, triageX - 24, triageY - 34, 48, 68, 12);
+        ctx.fillStyle = "rgba(20, 184, 166, 0.12)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(20, 184, 166, 0.45)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Triage Scanner Pulse Ring
+        if (state.triageScanPulse > 0.02) {
+          const r = (1 - state.triageScanPulse) * 48 + 14;
+          ctx.beginPath();
+          ctx.arc(triageX, triageY, r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(45, 212, 191, ${state.triageScanPulse * 0.75})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        ctx.font = "700 9.5px ui-monospace, monospace";
+        ctx.fillStyle = "#2dd4bf";
+        ctx.textAlign = "center";
+        ctx.fillText("TRIAGE DESK", triageX, triageY - 42);
+
+        const nurseSelected = state.selectedEntity && state.selectedEntity.type === "nurse";
+        const nurseHovered = state.hoveredEntity && state.hoveredEntity.type === "nurse";
+        drawCharacterSprite(ctx, triageX, triageY + 4, {
+          skin: "#f8d5c2",
+          hair: "#451a03",
+          isNurse: true,
+          isSelected: nurseSelected,
+          isHovered: nurseHovered,
+          badgeText: "TRIAGE RN",
+          animTime: state.animTime
+        });
+        hitboxes.push({
+          type: "nurse",
+          id: "NURSE-1",
+          x: triageX,
+          y: triageY,
+          r: 26,
+          label: "Nurse Clara Lin (Triage RN)",
+          sub: "Click to inspect Triage Classifier"
+        });
+
+        // 4. ZONE C: PRIORITY WAITING LOUNGE LANES (22%..51%)
+        const loungeX = W * 0.225;
+        const loungeW = W * 0.285;
+        const loungeY = H * 0.08;
+        const loungeH = H * 0.84;
+
+        drawRoundedRect(ctx, loungeX, loungeY, loungeW, loungeH, 14);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.15)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.fillStyle = "#94a3b8";
+        ctx.textAlign = "left";
+        ctx.fillText("PRIORITY WAITING LOUNGE (FIFO LANES)", loungeX + 12, loungeY + 18);
+
+        // 3 Color-Coded Lane Headers & Waiting Chairs
+        const lanes = [
+          { prio: 3, nx: 0.275, label: "NON-URG", color: "rgba(16, 185, 129, 0.25)", text: "#6ee7b7" },
+          { prio: 2, nx: 0.365, label: "URGENT", color: "rgba(245, 158, 11, 0.25)", text: "#fcd34d" },
+          { prio: 1, nx: 0.455, label: "CRITICAL", color: "rgba(239, 68, 68, 0.28)", text: "#fca5a5" }
+        ];
+
+        lanes.forEach(lane => {
+          const lx = W * lane.nx;
+          ctx.font = "700 8.5px ui-monospace, monospace";
+          ctx.fillStyle = lane.text;
+          ctx.textAlign = "center";
+          ctx.fillText(lane.label, lx, loungeY + 36);
+
+          // Draw 6 stylized waiting chairs per lane
+          for (let row = 0; row < 6; row++) {
+            const cy = H * (0.27 + row * 0.115);
+            drawRoundedRect(ctx, lx - 13, cy - 8, 26, 18, 5);
+            ctx.fillStyle = "rgba(30, 41, 59, 0.7)";
+            ctx.fill();
+            ctx.strokeStyle = lane.color;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        });
+
+        // 5. ZONE D: 4 DOCTOR TREATMENT BAYS + OPTIONAL 5TH RESIDENT STATION (53%..90%)
+        const renderStaffList = state.residentDoctor ? [...state.doctors, state.residentDoctor] : state.doctors;
+        renderStaffList.forEach((doc, idx) => {
+          const pos = getBayNormalizedCoords(idx);
+          const bx = W * pos.nx;
+          const by = H * pos.ny;
+          const bw = idx === 4 ? W * 0.145 : W * 0.155;
+          const bh = idx === 4 ? H * 0.24 : H * 0.36;
+          const left = bx - bw / 2;
+          const top = by - bh / 2;
+
+          const isBusy = doc.currentPatient !== null;
+          const isCrit = isBusy && doc.currentPatient.priority === 1;
+          const isDocSelected = state.selectedEntity && state.selectedEntity.type === "doctor" && state.selectedEntity.id === doc.id;
+          const isDocHovered = state.hoveredEntity && state.hoveredEntity.type === "doctor" && state.hoveredEntity.id === doc.id;
+
+          drawRoundedRect(ctx, left, top, bw, bh, 12);
+          ctx.fillStyle = idx === 4
+            ? "rgba(245, 158, 11, 0.14)"
+            : isCrit
+              ? "rgba(239, 68, 68, 0.11)"
+              : isBusy
+                ? "rgba(20, 184, 166, 0.1)"
+                : "rgba(15, 23, 42, 0.72)";
+          ctx.fill();
+
+          ctx.strokeStyle = isDocSelected
+            ? "#14b8a6"
+            : doc.boostFlash > 0 || state.powerups.espresso.active > 0
+              ? "#fbbf24"
+              : isCrit
+                ? "rgba(239, 68, 68, 0.65)"
+                : isBusy
+                  ? "rgba(20, 184, 166, 0.45)"
+                  : "rgba(148, 163, 184, 0.2)";
+          ctx.lineWidth = isDocSelected || doc.boostFlash > 0 ? 2.4 : 1.4;
+          ctx.stroke();
+
+          // Bay Header Label
+          ctx.font = "700 9.5px ui-monospace, monospace";
+          ctx.fillStyle = isBusy ? "#5eead4" : "#94a3b8";
+          ctx.textAlign = "left";
+          ctx.fillText(`${doc.bay.toUpperCase()}`, left + 10, top + 16);
+
+          // Live Animated ECG Heart-Rate Monitor Screen in Top-Right of Bay
+          const monW = Math.min(46, bw * 0.34);
+          const monH = 20;
+          const monX = left + bw - monW - 8;
+          const monY = top + 7;
+          drawRoundedRect(ctx, monX, monY, monW, monH, 4);
+          ctx.fillStyle = "#040914";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // ECG Waveform trace
+          ctx.beginPath();
+          ctx.strokeStyle = isCrit ? "#ef4444" : isBusy ? "#10b981" : "#334155";
+          ctx.lineWidth = 1.4;
+          for (let px = 2; px < monW - 2; px += 2) {
+            const phase = (px * 0.28) - state.animTime * (isCrit ? 11 : isBusy ? 7 : 2);
+            let wave = 0;
+            if (isBusy) {
+              const mod = ((phase % 6.28) + 6.28) % 6.28;
+              if (mod > 2.6 && mod < 3.0) wave = -6;
+              else if (mod >= 3.0 && mod < 3.3) wave = 5;
+              else if (mod >= 3.3 && mod < 3.7) wave = -2.5;
+            }
+            const py = monY + monH / 2 + wave;
+            if (px === 2) ctx.moveTo(monX + px, py);
+            else ctx.lineTo(monX + px, py);
+          }
+          ctx.stroke();
+
+          // Hospital Treatment Bed Graphic
+          const bedW = Math.min(54, bw * 0.42);
+          const bedH = 26;
+          const bedX = bx - bedW * 0.58;
+          const bedY = by - bedH * 0.32;
+          drawRoundedRect(ctx, bedX, bedY, bedW, bedH, 6);
+          ctx.fillStyle = "#1e293b";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          // Pillow
+          drawRoundedRect(ctx, bedX + bedW - 13, bedY + 4, 10, bedH - 8, 3);
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fill();
+
+          // Doctor Character Avatar standing beside bed
+          const docSpriteX = bx + bedW * 0.46;
+          const docSpriteY = by + 4 + (isBusy ? Math.sin(state.animTime * 4 + idx) * 1.5 : 0);
+          const docBubble = state.powerups.espresso.active > 0 ? "☕⚡" : isBusy ? "🩺" : "";
+          drawCharacterSprite(ctx, docSpriteX, docSpriteY, {
+            skin: doc.visual.skin,
+            hair: doc.visual.hair,
+            isDoctor: true,
+            isSelected: isDocSelected,
+            isHovered: isDocHovered,
+            badgeText: doc.name.replace("Dr. ", "Dr.").split(" ")[0],
+            subTag: isBusy ? "Treating" : "Ready",
+            speechBubble: docBubble,
+            animTime: state.animTime
+          });
+
+          // Treatment Progress Bar along Bottom of Bay
+          if (isBusy) {
+            const p = doc.currentPatient;
+            const pct = Math.min(1, Math.max(0, (p.treatmentDuration - p.remainingTime) / p.treatmentDuration));
+            const barW = bw - 20;
+            const barX = left + 10;
+            const barY = top + bh - 12;
+            drawRoundedRect(ctx, barX, barY, barW, 5, 3);
+            ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+            ctx.fill();
+            drawRoundedRect(ctx, barX, barY, barW * pct, 5, 3);
+            ctx.fillStyle = p.priority === 1 ? "#ef4444" : p.priority === 2 ? "#f59e0b" : "#14b8a6";
+            ctx.fill();
+          }
+
+          hitboxes.push({
+            type: "doctor",
+            id: doc.id,
+            x: bx,
+            y: by,
+            r: Math.min(bw, bh) * 0.48,
+            label: `${doc.name} (${doc.bay})`,
+            sub: isBusy ? `Treating ${doc.currentPatient.id} — Click to Boost Care` : "Available — Click for Doctor Stats"
+          });
+        });
+
+        // 6. ZONE E: DISCHARGE EXIT CORRIDOR (Right: 91%..100%)
+        const exitX = W * 0.915;
+        ctx.fillStyle = "rgba(16, 185, 129, 0.07)";
+        ctx.fillRect(exitX, 0, W - exitX, H);
+        ctx.strokeStyle = "rgba(16, 185, 129, 0.25)";
+        ctx.strokeRect(exitX, 0, W - exitX, H);
+
+        ctx.save();
+        ctx.translate(exitX + (W - exitX) * 0.5, H * 0.5);
+        ctx.rotate(-Math.PI / 2);
+        ctx.font = "700 10px ui-monospace, monospace";
+        ctx.fillStyle = "#34d399";
+        ctx.textAlign = "center";
+        ctx.fillText("DISCHARGE EXIT →", 0, 0);
+        ctx.restore();
+
+        // 7. RENDER ALL PATIENT AVATARS (Waiting, Being Treated on Beds, & Exiting)
+        const allAvatars = [...state.avatars.values(), ...state.exitingAvatars];
+        // Sort by Y coordinate for proper 2.5D painter's depth ordering
+        allAvatars.sort((a, b) => a.ny - b.ny);
+
+        allAvatars.forEach(av => {
+          const p = av.patient;
+          const px = W * av.nx;
+          const py = H * av.ny;
+          const isLying = av.zone === "bay" && !av.isMoving;
+          const isSelected = state.selectedEntity && state.selectedEntity.type === "patient" && state.selectedEntity.id === p.id;
+          const isHovered = state.hoveredEntity && state.hoveredEntity.type === "patient" && state.hoveredEntity.id === p.id;
+          const patRatio = p.maxPatience > 0 ? p.patience / p.maxPatience : 1;
+
+          let bubble = "";
+          if (av.zone === "exiting") {
+            bubble = "❤️";
+          } else if (av.zone === "triage") {
+            bubble = "❓";
+          } else if (av.zone === "waiting") {
+            if (patRatio < 0.25) bubble = "😡";
+            else if (patRatio < 0.55) bubble = "💦";
+            else if (p.priority === 1) bubble = "❗";
+          }
+
+          drawCharacterSprite(ctx, px, py, {
+            skin: p.appearance.skin,
+            hair: p.appearance.hair,
+            bodyColor: p.appearance.shirt,
+            priority: av.zone === "exiting" ? 0 : p.priority,
+            walkPhase: av.walkPhase,
+            isMoving: av.isMoving,
+            isLyingDown: isLying,
+            isSelected,
+            isHovered,
+            badgeText: av.zone === "exiting" ? "✓ OK" : `${p.id} #${p.arrivalSeq}`,
+            subTag: av.zone === "waiting" ? `${Math.max(0, state.simTime - p.arrivalTime).toFixed(0)}s` : "",
+            speechBubble: bubble,
+            patienceRatio: av.zone === "waiting" ? patRatio : -1,
+            animTime: state.animTime
+          });
+
+          if (av.zone !== "exiting") {
+            hitboxes.push({
+              type: "patient",
+              id: p.id,
+              x: px,
+              y: py,
+              r: 20,
+              label: `${p.id}: ${p.name}`,
+              sub: `${PRIORITY_META[p.priority].label} • ${p.condition}`
+            });
+          }
+        });
+
+        // 8. FLOATING GAME PARTICLE CALLOUTS ("+1 Discharged", "CRITICAL!", etc.)
+        state.floatingTexts.forEach(ft => {
+          const alpha = Math.min(1, ft.life / (ft.maxLife * 0.45));
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = "800 12px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#020617";
+          ctx.fillText(ft.text, W * ft.nx + 1, H * ft.ny + 1);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, W * ft.nx, H * ft.ny);
+          ctx.restore();
+        });
+
+        // 9. HOVER TOOLTIP OVERLAY
+        if (state.hoveredEntity) {
+          const h = state.hoveredEntity;
+          ctx.save();
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, sans-serif";
+          const w1 = ctx.measureText(h.label).width;
+          ctx.font = "500 10px -apple-system, BlinkMacSystemFont, sans-serif";
+          const w2 = ctx.measureText(h.sub).width;
+          const tipW = Math.max(w1, w2) + 20;
+          const tipH = 38;
+          let tx = Math.min(W - tipW - 10, Math.max(10, state.mousePos.x - tipW / 2));
+          let ty = Math.max(10, state.mousePos.y - tipH - 14);
+
+          drawRoundedRect(ctx, tx, ty, tipW, tipH, 8);
+          ctx.fillStyle = "rgba(6, 11, 25, 0.92)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(20, 184, 166, 0.65)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(h.label, tx + 10, ty + 14);
+
+          ctx.fillStyle = "#5eead4";
+          ctx.font = "500 10px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillText(h.sub, tx + 10, ty + 28);
+          ctx.restore();
+        }
+
+        // Save hitboxes for pointer hit-testing
+        canvas._hitboxes = hitboxes;
+        ctx.restore();
+      }
+
+      /* ------------------------------------------------------------------------
+         9C. INTERACTIVE CHARACTER INSPECTOR & MICRO-ACTIONS
+         ------------------------------------------------------------------------ */
+      function closeInspector() {
+        state.selectedEntity = null;
+        document.getElementById("entityInspector").classList.remove("visible");
+      }
+
+      function selectFloorEntity(type, id) {
+        state.selectedEntity = { type, id };
+        playSfx("click");
+        refreshInspectorIfOpen();
+      }
+
+      function refreshInspectorIfOpen() {
+        const panel = document.getElementById("entityInspector");
+        const titleEl = document.getElementById("inspectorTitle");
+        const bodyEl = document.getElementById("inspectorBody");
+        const actionsEl = document.getElementById("inspectorActions");
+
+        if (!state.selectedEntity) {
+          panel.classList.remove("visible");
+          return;
+        }
+
+        const { type, id } = state.selectedEntity;
+
+        if (type === "doctor") {
+          const doc = state.doctors.find(d => d.id === id);
+          if (!doc) return closeInspector();
+          const p = doc.currentPatient;
+          titleEl.innerHTML = `<span style="color:#14b8a6;">&#9877;</span> ${doc.name} (${doc.bay})`;
+          bodyEl.innerHTML = `
+            <div class="inspector-row"><span>Specialty</span><span>${doc.specialty}</span></div>
+            <div class="inspector-row"><span>Status</span><span>${p ? `Treating ${p.id}` : "Available"}</span></div>
+            <div class="inspector-row"><span>Patients Discharged</span><span>${doc.patientsTreated}</span></div>
+            ${p ? `<div class="inspector-row"><span>Remaining Care</span><span>${Math.max(0, p.remainingTime).toFixed(1)}s</span></div>` : ""}
+          `;
+          actionsEl.innerHTML = p
+            ? `<button class="btn-game-action" id="btnBoostCare">&#9889; Stat Boost Care (-3.5s)</button>`
+            : `<button class="btn-game-action" disabled>Waiting for Next Patient</button>`;
+
+          const boostBtn = document.getElementById("btnBoostCare");
+          if (boostBtn) {
+            boostBtn.onclick = () => {
+              if (!doc.currentPatient) return;
+              doc.currentPatient.remainingTime = Math.max(0.2, doc.currentPatient.remainingTime - 3.5);
+              doc.boostFlash = 1.0;
+              const bayIdx = state.doctors.indexOf(doc);
+              const coords = getBayNormalizedCoords(bayIdx);
+              spawnFloatingText(coords.nx, coords.ny - 0.1, "STAT BOOST! -3.5s", "#38bdf8");
+              playSfx("boost");
+              addLog("system", `<strong>Stat Boost</strong> applied to <strong>${doc.name}</strong> (${doc.bay}) treating <strong>${doc.currentPatient.id}</strong>.`);
+              renderAll();
+            };
+          }
+          panel.classList.add("visible");
+          return;
+        }
+
+        if (type === "patient") {
+          const av = state.avatars.get(id);
+          if (!av) return closeInspector();
+          const p = av.patient;
+          const pMeta = PRIORITY_META[p.priority];
+          const queuePos = state.queue.items.findIndex(item => item.id === p.id);
+          const waitSec = Math.max(0, state.simTime - p.arrivalTime);
+
+          titleEl.innerHTML = `<span class="patient-id-tag">${p.id}</span> ${p.name}`;
+          bodyEl.innerHTML = `
+            <div class="inspector-row"><span>Triage Priority</span><span>${pMeta.label.toUpperCase()}</span></div>
+            <div class="inspector-row"><span>FIFO Sequence</span><span>Arrival #${p.arrivalSeq}</span></div>
+            <div class="inspector-row"><span>Queue Position</span><span>${queuePos >= 0 ? `#${queuePos + 1} in Lounge` : "In Treatment Bay"}</span></div>
+            <div class="inspector-row"><span>Condition</span><span>${p.condition}</span></div>
+            <div class="inspector-row"><span>Elapsed Wait</span><span>${waitSec.toFixed(1)}s</span></div>
+          `;
+
+          if (queuePos >= 0) {
+            actionsEl.innerHTML = `
+              <button class="btn-game-action" id="btnEscalatePrio" ${p.priority === 1 ? "disabled" : ""}>
+                &#9650; Escalate Priority
+              </button>
+              <button class="btn-game-action" id="btnComfortPatient" ${p.comforted ? "disabled" : ""}>
+                ${p.comforted ? "&#10003; Comforted" : "&#9829; Comfort"}
+              </button>
+            `;
+            const escBtn = document.getElementById("btnEscalatePrio");
+            if (escBtn && p.priority > 1) {
+              escBtn.onclick = () => {
+                // Remove from current position, upgrade priority tier, and re-enqueue with original arrivalSeq!
+                const idx = state.queue.items.findIndex(item => item.id === p.id);
+                if (idx >= 0) {
+                  state.queue.items.splice(idx, 1);
+                  p.priority -= 1;
+                  const newPos = state.queue.enqueue(p);
+                  spawnFloatingText(av.nx, av.ny - 0.08, `ESCALATED → ${PRIORITY_META[p.priority].short}!`, "#fbbf24");
+                  playSfx("boost");
+                  addLog("surge", `<strong>${p.id}</strong> (${p.name}) manually escalated to <strong>${PRIORITY_META[p.priority].label.toUpperCase()}</strong> &rarr; Re-sorted to Queue <strong>#${newPos + 1}</strong>.`);
+                  dispatchAvailableDoctors();
+                  updateFloorTargets();
+                  renderAll();
+                }
+              };
+            }
+            const comfBtn = document.getElementById("btnComfortPatient");
+            if (comfBtn && !p.comforted) {
+              comfBtn.onclick = () => {
+                p.comforted = true;
+                spawnFloatingText(av.nx, av.ny - 0.08, "+Vitals Stabilized ♥", "#5eead4");
+                playSfx("dispatch");
+                refreshInspectorIfOpen();
+              };
+            }
+          } else {
+            actionsEl.innerHTML = `<button class="btn-game-action" disabled>Currently Receiving Care</button>`;
+          }
+          panel.classList.add("visible");
+          return;
+        }
+
+        if (type === "nurse") {
+          titleEl.innerHTML = `<span style="color:#2dd4bf;">&#10010;</span> Nurse Clara Lin (Triage RN)`;
+          bodyEl.innerHTML = `
+            <div class="inspector-row"><span>Role</span><span>Automated Acuity Classifier</span></div>
+            <div class="inspector-row"><span>Algorithm</span><span>Min-Priority + FIFO Seq</span></div>
+            <div class="inspector-row"><span>Total Triaged</span><span>${state.arrivalSequence} Patients</span></div>
+          `;
+          actionsEl.innerHTML = `<button class="btn-game-action" id="btnNursePulse">&#128225; Run Triage Pulse Scan</button>`;
+          document.getElementById("btnNursePulse").onclick = () => {
+            state.triageScanPulse = 1.0;
+            spawnFloatingText(0.155, 0.34, "QUEUE VERIFIED ✓", "#2dd4bf");
+            playSfx("dispatch");
+          };
+          panel.classList.add("visible");
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         10. EVENT LISTENERS & INITIALIZATION
+         ------------------------------------------------------------------------ */
+      function bindEvents() {
+        document.getElementById("btnStart").addEventListener("click", startSimulation);
+        document.getElementById("btnPause").addEventListener("click", pauseSimulation);
+        document.getElementById("btnReset").addEventListener("click", resetSimulation);
+        document.getElementById("btnSurge").addEventListener("click", toggleSurgeMode);
+
+        document.getElementById("btnAddRandom").addEventListener("click", () => injectPatient(null));
+
+        // Manual vs Auto Triage Mode Toggle
+        const btnModeAuto = document.getElementById("btnModeAuto");
+        const btnModeManual = document.getElementById("btnModeManual");
+        btnModeAuto.addEventListener("click", () => {
+          state.manualTriageMode = false;
+          btnModeAuto.classList.add("active");
+          btnModeManual.classList.remove("active");
+          if (state.pendingTriage) resolveManualTriage(state.pendingTriage.patient.truePriority, true);
+          addLog("system", "Switched to <strong>Auto Triage (AI)</strong> mode.");
+        });
+        btnModeManual.addEventListener("click", () => {
+          state.manualTriageMode = true;
+          btnModeManual.classList.add("active");
+          btnModeAuto.classList.remove("active");
+          addLog("system", "Switched to <strong>Manual Triage Game</strong> mode! Classify incoming patients at Triage Desk (Keys 1, 2, 3).");
+        });
+
+        // Manual Triage Choice Buttons & Keyboard Shortcuts (1, 2, 3)
+        document.getElementById("btnTriageCrit").addEventListener("click", () => resolveManualTriage(1));
+        document.getElementById("btnTriageUrg").addEventListener("click", () => resolveManualTriage(2));
+        document.getElementById("btnTriageNon").addEventListener("click", () => resolveManualTriage(3));
+
+        window.addEventListener("keydown", e => {
+          if (!state.pendingTriage) return;
+          if (document.getElementById("customModal").classList.contains("open")) return;
+          if (e.key === "1") resolveManualTriage(1);
+          else if (e.key === "2") resolveManualTriage(2);
+          else if (e.key === "3") resolveManualTriage(3);
+        });
+
+        // Command Power-Ups & Random Hospital Events
+        document.getElementById("btnPowerEspresso").addEventListener("click", () => activatePowerup("espresso"));
+        document.getElementById("btnPowerResident").addEventListener("click", () => activatePowerup("resident"));
+        document.getElementById("btnPowerDivert").addEventListener("click", () => activatePowerup("divert"));
+
+        document.getElementById("btnTriggerEvent").addEventListener("click", () => triggerRandomHospitalEvent());
+        const btnToggleEvents = document.getElementById("btnToggleRandomEvents");
+        btnToggleEvents.addEventListener("click", () => {
+          state.randomEventsEnabled = !state.randomEventsEnabled;
+          btnToggleEvents.textContent = state.randomEventsEnabled ? "Events: ON" : "Events: OFF";
+        });
+
+        // Audio SFX Toggle Button
+        document.getElementById("btnAudioToggle").addEventListener("click", () => {
+          state.soundEnabled = !state.soundEnabled;
+          document.getElementById("iconAudioOn").style.display = state.soundEnabled ? "inline" : "none";
+          document.getElementById("iconAudioOff").style.display = state.soundEnabled ? "none" : "inline";
+          document.getElementById("audioToggleText").textContent = state.soundEnabled ? "SFX: ON" : "SFX: OFF";
+          if (state.soundEnabled) playSfx("click");
+        });
+
+        // Inspector Close Button
+        document.getElementById("btnCloseInspector").addEventListener("click", closeInspector);
+
+        // Interactive 2D Hospital Floor Canvas Pointer Events
+        const floorCanvas = document.getElementById("hospitalFloorCanvas");
+        function findHitEntity(clientX, clientY) {
+          const rect = floorCanvas.getBoundingClientRect();
+          const mx = clientX - rect.left;
+          const my = clientY - rect.top;
+          state.mousePos = { x: mx, y: my };
+
+          const boxes = floorCanvas._hitboxes || [];
+          // Check in reverse so foreground characters take priority over background zones
+          for (let i = boxes.length - 1; i >= 0; i--) {
+            const b = boxes[i];
+            if (Math.hypot(mx - b.x, my - b.y) <= b.r) {
+              return b;
+            }
+          }
+          return null;
+        }
+
+        floorCanvas.addEventListener("mousemove", e => {
+          const hit = findHitEntity(e.clientX, e.clientY);
+          state.hoveredEntity = hit;
+          floorCanvas.style.cursor = hit ? "pointer" : "default";
+        });
+
+        floorCanvas.addEventListener("mouseleave", () => {
+          state.hoveredEntity = null;
+          floorCanvas.style.cursor = "default";
+        });
+
+        floorCanvas.addEventListener("click", e => {
+          const hit = findHitEntity(e.clientX, e.clientY);
+          if (hit) {
+            selectFloorEntity(hit.type, hit.id);
+          } else {
+            closeInspector();
+          }
+        });
+
+        // Arrival Frequency Slider
+        const arrivalSlider = document.getElementById("arrivalSlider");
+        arrivalSlider.addEventListener("input", e => {
+          const lvl = Number(e.target.value);
+          state.arrivalLevel = lvl;
+          document.getElementById("arrivalFreqVal").textContent = ARRIVAL_LEVELS[lvl].label;
+          state.nextArrivalTimer = Math.min(state.nextArrivalTimer, ARRIVAL_LEVELS[lvl].interval);
+        });
+
+        // Simulation Speed Slider
+        const speedSlider = document.getElementById("speedSlider");
+        speedSlider.addEventListener("input", e => {
+          const lvl = Number(e.target.value);
+          state.speedMultiplier = SPEED_LEVELS[lvl];
+          document.getElementById("simSpeedVal").textContent = `${state.speedMultiplier.toFixed(1)}x`;
+        });
+
+        // Custom Patient Modal Controls
+        const modal = document.getElementById("customModal");
+        const openModal = () => {
+          document.getElementById("customName").value = "";
+          document.getElementById("customCondition").value = "";
+          modal.classList.add("open");
+          document.getElementById("customName").focus();
+        };
+        const closeModal = () => modal.classList.remove("open");
+
+        document.getElementById("btnCustomModal").addEventListener("click", openModal);
+        document.getElementById("btnCloseModal").addEventListener("click", closeModal);
+        document.getElementById("btnCancelModal").addEventListener("click", closeModal);
+        modal.addEventListener("click", e => {
+          if (e.target === modal) closeModal();
+        });
+
+        document.getElementById("btnSubmitCustom").addEventListener("click", () => {
+          const name = document.getElementById("customName").value;
+          const prio = Number(document.getElementById("customPriority").value);
+          const cond = document.getElementById("customCondition").value;
+          injectPatient(prio, name, cond);
+          closeModal();
+        });
+
+        window.addEventListener("resize", renderChart);
+      }
+
+      // Expose controlled API for inline button handlers
+      window.medflow = {
+        injectPatient
+      };
+
+      // Boot application
+      initDoctors();
+      recordChartPoint(true);
+      bindEvents();
+      addLog("system", "MedFlow initialized. Click <strong>Start Simulation</strong> or interact with characters on the 2D Emergency Floor.");
+      updateControlButtons();
+      renderAll();
+
+      setInterval(simulationStep, TICK_MS);
+
+      // Smooth 60fps RequestAnimationFrame loop for the 2D Game Hospital Floor
+      let lastFrameTimestamp = performance.now();
+      function floorAnimationLoop(now) {
+        const realDt = Math.min(0.1, (now - lastFrameTimestamp) / 1000);
+        lastFrameTimestamp = now;
+        stepFloorVisuals(realDt);
+        renderHospitalFloor();
+        requestAnimationFrame(floorAnimationLoop);
+      }
+      requestAnimationFrame(floorAnimationLoop);
+    })();
+  </script>
+</body>
+</html>
